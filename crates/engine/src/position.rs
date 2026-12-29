@@ -1,6 +1,7 @@
 //! A chess position and how moves change it.
 
-use crate::types::{Bitboard, Color, Move, Piece, PieceKind, Square};
+use crate::attacks;
+use crate::types::{Bitboard, Color, Move, Piece, PieceKind, Square, first_square};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Position {
@@ -45,6 +46,21 @@ impl Position {
 
     pub fn occupied(&self) -> Bitboard {
         self.by_color[0] | self.by_color[1]
+    }
+
+    pub fn king(&self, color: Color) -> Square {
+        first_square(self.pieces(color, PieceKind::King))
+    }
+
+    /// The pieces of `color` that attack `square` when the board is occupied as given, which
+    /// may differ from the current occupancy to ask what a move would uncover.
+    pub fn attackers(&self, color: Color, square: Square, occupied: Bitboard) -> Bitboard {
+        let queens = self.pieces(color, PieceKind::Queen);
+        attacks::pawn(!color, square) & self.pieces(color, PieceKind::Pawn)
+            | attacks::knight(square) & self.pieces(color, PieceKind::Knight)
+            | attacks::king(square) & self.pieces(color, PieceKind::King)
+            | attacks::bishop(square, occupied) & (self.pieces(color, PieceKind::Bishop) | queens)
+            | attacks::rook(square, occupied) & (self.pieces(color, PieceKind::Rook) | queens)
     }
 
     /// Play `m`, which must come from the legal moves of this position. Pass the result to

@@ -29,6 +29,11 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "uciok")?;
             }
             ["isready"] => writeln!(out, "readyok")?,
+            ["position", "fen", ref fen @ ..] => {
+                if let Ok(new) = fen.join(" ").parse() {
+                    position = new;
+                }
+            }
             ["go", "perft", depth] => {
                 if let Ok(depth) = depth.parse() {
                     go_perft(&mut position, depth, &mut out)?;

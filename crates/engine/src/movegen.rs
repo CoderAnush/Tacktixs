@@ -2,7 +2,7 @@
 
 use crate::attacks;
 use crate::position::Position;
-use crate::types::{Bitboard, Color, Move, PieceKind, Square, squares};
+use crate::types::{Bitboard, Color, Move, PieceKind, Square, first_square, squares};
 use std::ops::Deref;
 
 /// More than any position reachable in chess has legal moves (the record is 218).
@@ -43,29 +43,87 @@ impl Deref for MoveList {
     }
 }
 
+/// Every legal move of the side to move. Legality is decided up front: a piece may only go
+/// where it answers a check and, if pinned, stay on the line between its king and the pinner.
 pub fn legal_moves(position: &Position) -> MoveList {
     let us = position.side_to_move();
+    let king = position.king(us);
     let own = position.all_of(us);
     let occupied = position.occupied();
     let mut moves = MoveList::new();
 
+    // The king may not hide behind itself, so look at each target with the king lifted off.
+    for to in squares(attacks::king(king) & !own) {
+        if position.attackers(!us, to, occupied ^ king.bit()) == 0 {
+            moves.push(Move::new(king, to));
+        }
+    }
+
+    let checkers = position.attackers(!us, king, occupied);
+    let allowed = match checkers.count_ones() {
+        0 => !own,
+        1 => checkers | attacks::between(king, first_square(checkers)),
+        _ => return moves,
+    };
+    let pins = pins(position, king);
+    let mut push = |from: Square, targets: Bitboard| {
+        moves.push_all(from, targets & allowed & pins.line_of(from));
+    };
+
     for from in squares(position.pieces(us, PieceKind::Pawn)) {
-        moves.push_all(from, pawn_targets(position, from));
+        push(from, pawn_targets(position, from));
     }
     for from in squares(position.pieces(us, PieceKind::Knight)) {
-        moves.push_all(from, attacks::knight(from) & !own);
+        push(from, attacks::knight(from));
     }
     let queens = position.pieces(us, PieceKind::Queen);
     for from in squares(position.pieces(us, PieceKind::Bishop) | queens) {
-        moves.push_all(from, attacks::bishop(from, occupied) & !own);
+        push(from, attacks::bishop(from, occupied));
     }
     for from in squares(position.pieces(us, PieceKind::Rook) | queens) {
-        moves.push_all(from, attacks::rook(from, occupied) & !own);
-    }
-    for from in squares(position.pieces(us, PieceKind::King)) {
-        moves.push_all(from, attacks::king(from) & !own);
+        push(from, attacks::rook(from, occupied));
     }
     moves
+}
+
+/// The lines from a king to each slider that would attack it but for one piece of its own.
+struct Pins {
+    /// Each line excludes the king and includes the pinner. A king has at most 8 lines.
+    lines: [Bitboard; 8],
+    len: usize,
+}
+
+impl Pins {
+    /// Where the piece on `from` may go without exposing its king.
+    fn line_of(&self, from: Square) -> Bitboard {
+        self.lines[..self.len]
+            .iter()
+            .copied()
+            .find(|line| line & from.bit() != 0)
+            .unwrap_or(!0)
+    }
+}
+
+fn pins(position: &Position, king: Square) -> Pins {
+    let us = position.side_to_move();
+    let own = position.all_of(us);
+    let enemy = position.all_of(!us);
+    let mut pins = Pins {
+        lines: [0; 8],
+        len: 0,
+    };
+    // Seen from the king through its own pieces, what sliders are there?
+    let queens = position.pieces(!us, PieceKind::Queen);
+    let pinners = attacks::rook(king, enemy) & (position.pieces(!us, PieceKind::Rook) | queens)
+        | attacks::bishop(king, enemy) & (position.pieces(!us, PieceKind::Bishop) | queens);
+    for pinner in squares(pinners) {
+        let between = attacks::between(king, pinner);
+        if (between & own).count_ones() == 1 {
+            pins.lines[pins.len] = between | pinner.bit();
+            pins.len += 1;
+        }
+    }
+    pins
 }
 
 /// Pushes to empty squares and captures of enemy pieces.

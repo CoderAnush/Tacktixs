@@ -76,3 +76,61 @@ fn divide_lists_every_first_move_with_its_count_and_then_the_total() {
 fn start_position_matches_the_published_counts() {
     assert_perft("startpos", &[20, 400, 8_902]);
 }
+
+/// The legal moves of `position <position>`, sorted.
+fn legal_moves(position: &str) -> Vec<String> {
+    let input = format!("position {position}\ngo perft 1\nquit\n");
+    let perft = parse_perft(&run_engine(&input));
+    let mut moves: Vec<_> = perft.divide.into_iter().map(|(m, _)| m).collect();
+    moves.sort_unstable();
+    moves
+}
+
+#[test]
+fn a_check_must_be_answered_by_moving_the_king_blocking_or_capturing() {
+    // The rook on e8 checks the king on e1. Bb5 can capture it or block on e2; Rh2 can block.
+    assert_eq!(
+        legal_moves("fen 4r2k/8/8/1B6/8/8/7R/4K3 w - - 0 1"),
+        ["b5e2", "b5e8", "e1d1", "e1d2", "e1f1", "e1f2", "h2e2"]
+    );
+}
+
+#[test]
+fn a_double_check_can_only_be_answered_by_moving_the_king() {
+    // Both Re8 and Nf3 give check; the white queen could capture either but not both.
+    assert_eq!(
+        legal_moves("fen 4r2k/8/8/8/8/3Q1n2/8/4K3 w - - 0 1"),
+        ["e1d1", "e1f1", "e1f2"]
+    );
+}
+
+#[test]
+fn a_king_cannot_step_back_along_the_line_of_the_checking_slider() {
+    // Re8 looks through the king on e4 to e3.
+    let moves = legal_moves("fen 4r2k/8/8/8/4K3/8/8/8 w - - 0 1");
+    assert_eq!(moves, ["e4d3", "e4d4", "e4d5", "e4f3", "e4f4", "e4f5"]);
+}
+
+#[test]
+fn a_king_cannot_capture_a_protected_piece() {
+    // The queen on e2 is protected by the rook on e8 and covers every other square.
+    assert!(legal_moves("fen 4r2k/8/8/8/8/8/4q3/4K3 w - - 0 1").is_empty());
+}
+
+#[test]
+fn a_pinned_piece_may_only_move_along_the_pin() {
+    // Re2 is pinned on the file, Nd2 on the diagonal, and Pf2 may not leave its diagonal.
+    let moves = legal_moves("fen 4r2k/8/8/b7/7b/8/3NRP2/4K3 w - - 0 1");
+    assert_eq!(
+        moves,
+        [
+            "e1d1", "e1f1", "e2e3", "e2e4", "e2e5", "e2e6", "e2e7", "e2e8"
+        ]
+    );
+}
+
+#[test]
+fn black_moves_pawns_down_the_board() {
+    let moves = legal_moves("fen 7k/p7/1P6/8/8/8/8/7K b - - 0 1");
+    assert_eq!(moves, ["a7a5", "a7a6", "a7b6", "h8g7", "h8g8", "h8h7"]);
+}

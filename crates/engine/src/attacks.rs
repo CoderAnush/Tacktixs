@@ -29,6 +29,15 @@ pub fn bishop(from: Square, occupied: Bitboard) -> Bitboard {
         | ray_attacks(7, from, occupied)
 }
 
+/// The squares strictly between `from` and `to`; empty unless they share a rank, file or
+/// diagonal.
+pub fn between(from: Square, to: Square) -> Bitboard {
+    match ray_towards(from, to) {
+        Some(ray) => ray[from.index()] & !ray[to.index()] & !to.bit(),
+        None => 0,
+    }
+}
+
 /// `(file, rank)` steps. Rook directions come first, then bishop directions; within each group
 /// even entries lead to higher square indices and odd entries to lower ones.
 const DIRECTIONS: [(i8, i8); 8] = [
@@ -93,6 +102,11 @@ const fn step_table(steps: &[(i8, i8)], reach: u8) -> [Bitboard; 64] {
         from += 1;
     }
     table
+}
+
+/// The table of the direction that leads from `from` to `to`, if there is one.
+fn ray_towards(from: Square, to: Square) -> Option<&'static [Bitboard; 64]> {
+    RAYS.iter().find(|ray| ray[from.index()] & to.bit() != 0)
 }
 
 fn ray_attacks(direction: usize, from: Square, occupied: Bitboard) -> Bitboard {

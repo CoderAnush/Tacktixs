@@ -11,7 +11,8 @@ impl FromStr for Position {
 
     fn from_str(fen: &str) -> Result<Position, String> {
         let mut position = Position::empty();
-        let placement = fen.split_whitespace().next().unwrap_or_default();
+        let mut fields = fen.split_whitespace();
+        let placement = fields.next().ok_or("empty FEN")?;
         for (row, rank) in placement.split('/').zip((0..8).rev()) {
             let mut file = 0;
             for symbol in row.chars() {
@@ -23,6 +24,17 @@ impl FromStr for Position {
                     position.put(piece, Square::new(file, rank));
                     file += 1;
                 }
+            }
+        }
+        position.side_to_move = match fields.next() {
+            Some("w") => Color::White,
+            Some("b") => Color::Black,
+            other => return Err(format!("side to move must be w or b, not {other:?}")),
+        };
+        for color in [Color::White, Color::Black] {
+            let kings = position.pieces(color, PieceKind::King).count_ones();
+            if kings != 1 {
+                return Err(format!("{color:?} must have exactly one king, not {kings}"));
             }
         }
         Ok(position)
