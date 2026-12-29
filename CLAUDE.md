@@ -21,7 +21,7 @@ A from-scratch chess engine (Rust, UCI) with **Engine Mode** and **Human Mode**.
 - One issue per branch (`ticket-<number>-<slug>`), merged to `main` by pull request that says `Closes #<number>`. Never push feature work straight to `main`.
 - Build test-first (`/tdd`) at the two agreed seams: the **UCI process boundary** for the engine, and the **`recommend()` function** for Human Mode. Test external behaviour, not internals.
 - Strength-affecting search/eval changes are gated by SPRT, not by intuition.
-- Before opening a PR run `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test` (once the workspace exists).
+- Before opening a PR run the same checks CI runs: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. Set `CARGO_TARGET_DIR` first (ADR 0005), and note that CI cannot catch a missing OneDrive-safe setup.
 
 ## Agent skills
 
