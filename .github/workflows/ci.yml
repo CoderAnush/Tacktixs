@@ -35,3 +35,5 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Deep perft
+        run: cargo test --release --test perft -- --ignored
