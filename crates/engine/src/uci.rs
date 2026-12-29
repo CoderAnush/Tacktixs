@@ -11,7 +11,9 @@ const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 
 /// Answer commands until `quit` or the end of input.
 pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
-    let mut position: Position = fen::START.parse().expect("the start position is valid");
+    // After a rejected `position` there is nothing to analyse until a valid one arrives;
+    // answering for the previous position instead would mislead.
+    let mut position = parse_position(&["startpos"]);
     let mut raw = Vec::new();
 
     loop {
@@ -31,15 +33,19 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
             }
             ["isready"] => writeln!(out, "readyok")?,
             ["position", ref setup @ ..] => {
-                if let Ok(new) = parse_position(setup) {
-                    position = new;
+                position =
+                    parse_position(setup).map_err(|error| format!("invalid position: {error}"));
+                if let Err(error) = &position {
+                    writeln!(out, "info string {error}")?;
                 }
             }
-            ["go", "perft", depth] => {
-                if let Ok(depth) = depth.parse() {
-                    go_perft(&mut position, depth, &mut out)?;
+            ["go", "perft", ref depth @ ..] => match (depth, &mut position) {
+                (_, Err(error)) => writeln!(out, "info string {error}")?,
+                ([depth], Ok(position)) if let Ok(depth) = depth.parse() => {
+                    go_perft(position, depth, &mut out)?;
                 }
-            }
+                _ => writeln!(out, "info string usage: go perft <depth>")?,
+            },
             ["quit"] => return Ok(()),
             _ => {}
         }
@@ -68,6 +74,10 @@ fn parse_position(setup: &[&str]) -> Result<Position, String> {
 }
 
 fn go_perft(position: &mut Position, depth: u32, out: &mut impl Write) -> io::Result<()> {
+    if depth == 0 {
+        // Nothing to divide: the only leaf is the position itself.
+        return writeln!(out, "Nodes searched: 1");
+    }
     let mut total = 0;
     for (m, nodes) in divide(position, depth) {
         writeln!(out, "{m}: {nodes}")?;

@@ -74,7 +74,7 @@ fn legal_moves(position: &str) -> Vec<String> {
 fn a_check_must_be_answered_by_moving_the_king_blocking_or_capturing() {
     // The rook on e8 checks the king on e1. Bb5 can capture it or block on e2; Rh2 can block.
     assert_eq!(
-        legal_moves("fen 4r2k/8/8/1B6/8/8/7R/4K3 w - - 0 1"),
+        legal_moves("fen k3r3/8/8/1B6/8/8/7R/4K3 w - - 0 1"),
         ["b5e2", "b5e8", "e1d1", "e1d2", "e1f1", "e1f2", "h2e2"]
     );
 }
@@ -164,18 +164,19 @@ fn castling_needs_every_square_between_king_and_rook_to_be_empty() {
 
 #[test]
 fn a_king_cannot_castle_out_of_through_or_into_check() {
+    // The black king stands beside its rook, where no white rook sees it and it shields nothing.
     let white_castles_against =
-        |black: &str| castling_moves(&format!("fen {black}/8/8/8/8/8/8/R3K2R w KQ - 0 1"));
+        |back_rank: &str| castling_moves(&format!("fen {back_rank}/8/8/8/8/8/8/R3K2R w KQ - 0 1"));
 
-    assert!(white_castles_against("k3r3").is_empty(), "out of check");
-    assert_eq!(white_castles_against("k4r2"), ["e1c1"], "through f1");
-    assert_eq!(white_castles_against("k5r1"), ["e1c1"], "into g1");
-    assert_eq!(white_castles_against("3r3k"), ["e1g1"], "through d1");
-    assert_eq!(white_castles_against("2r4k"), ["e1g1"], "into c1");
+    assert!(white_castles_against("3kr3").is_empty(), "out of check");
+    assert_eq!(white_castles_against("4kr2"), ["e1c1"], "through f1");
+    assert_eq!(white_castles_against("5kr1"), ["e1c1"], "into g1");
+    assert_eq!(white_castles_against("3rk3"), ["e1g1"], "through d1");
+    assert_eq!(white_castles_against("2rk4"), ["e1g1"], "into c1");
     // Only the rook crosses b1 or stands on h1 or a1, and it may be attacked.
-    assert_eq!(white_castles_against("1r5k"), ["e1c1", "e1g1"]);
-    assert_eq!(white_castles_against("r6k"), ["e1c1", "e1g1"]);
-    assert_eq!(white_castles_against("k6r"), ["e1c1", "e1g1"]);
+    assert_eq!(white_castles_against("1rk5"), ["e1c1", "e1g1"]);
+    assert_eq!(white_castles_against("rk6"), ["e1c1", "e1g1"]);
+    assert_eq!(white_castles_against("6kr"), ["e1c1", "e1g1"]);
 }
 
 #[test]
@@ -420,4 +421,67 @@ fn deep_position_5_matches_the_published_count_at_depth_5() {
 #[ignore = "deep: run with --release"]
 fn deep_position_6_matches_the_published_count_at_depth_5() {
     POSITION_6.check_deepest();
+}
+
+#[test]
+fn an_impossible_position_is_rejected_with_a_message_and_never_analysed() {
+    for position in [
+        "fen 8/8/8/8/8/8/8/8 w - - 0 1",
+        "startpos moves e2e4 e7e5 e4e5",
+        "nonsense",
+    ] {
+        let run = run_engine(&format!("position {position}\ngo perft 1\nisready\nquit\n"));
+
+        let (last, before) = run.lines.split_last().expect("some output");
+        assert_eq!(last, "readyok");
+        assert!(
+            !before.is_empty(),
+            "the rejection of {position} is reported"
+        );
+        assert!(
+            before
+                .iter()
+                .all(|l| l.starts_with("info string invalid position: ")),
+            "nothing may be counted for {position}: {before:?}"
+        );
+    }
+}
+
+#[test]
+fn a_valid_position_is_accepted_after_a_rejected_one() {
+    let run = run_engine("position nonsense\nposition startpos\ngo perft 1\nquit\n");
+    assert_eq!(
+        run.lines.last().map(String::as_str),
+        Some("Nodes searched: 20")
+    );
+}
+
+#[test]
+fn perft_0_counts_the_position_itself() {
+    let perft = parse_perft(&run_engine("position startpos\ngo perft 0\nquit\n"));
+    assert!(perft.divide.is_empty());
+    assert_eq!(perft.total, 1);
+}
+
+#[test]
+fn perft_without_a_usable_depth_is_reported() {
+    for command in ["go perft", "go perft x", "go perft -1"] {
+        let run = run_engine(&format!("{command}\nisready\nquit\n"));
+        assert_eq!(
+            run.lines,
+            ["info string usage: go perft <depth>", "readyok"],
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn checkmate_and_stalemate_have_no_moves() {
+    for position in [
+        "startpos moves f2f3 e7e5 g2g4 d8h4",
+        "fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1",
+    ] {
+        assert!(legal_moves(position).is_empty(), "{position}");
+        assert_eq!(perft_within(PROMPT, position, 3), 0, "{position}");
+    }
 }

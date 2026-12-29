@@ -50,6 +50,9 @@ pub struct Position {
     /// Bit `n` is the right to `CASTLES[n]`.
     castling: u8,
     pub(crate) en_passant: Option<Square>,
+    /// Moves by either side since the last capture or pawn move.
+    pub(crate) halfmove_clock: u32,
+    pub(crate) fullmove_number: u32,
 }
 
 /// What [`Position::make`] cannot recompute when the move is taken back.
@@ -57,6 +60,7 @@ pub struct Undo {
     captured: Option<Piece>,
     castling: u8,
     en_passant: Option<Square>,
+    halfmove_clock: u32,
 }
 
 impl Position {
@@ -69,6 +73,8 @@ impl Position {
             side_to_move: Color::White,
             castling: 0,
             en_passant: None,
+            halfmove_clock: 0,
+            fullmove_number: 1,
         }
     }
 
@@ -103,13 +109,20 @@ impl Position {
             .map(|(_, castle)| castle)
     }
 
-    /// Give the right to castle that FEN writes as `symbol`; `false` if there is none.
-    pub(crate) fn grant_castling(&mut self, symbol: char) -> bool {
-        let found = CASTLES.iter().position(|castle| castle.symbol == symbol);
-        if let Some(n) = found {
-            self.castling |= 1 << n;
+    /// Give the right to castle that FEN writes as `symbol`, if king and rook allow it.
+    pub(crate) fn grant_castling(&mut self, symbol: char) -> Result<(), String> {
+        let n = CASTLES
+            .iter()
+            .position(|castle| castle.symbol == symbol)
+            .ok_or_else(|| format!("unknown castling right `{symbol}`"))?;
+        let castle = &CASTLES[n];
+        let at_home = self.pieces(castle.color, PieceKind::King) & castle.king_from.bit() != 0
+            && self.pieces(castle.color, PieceKind::Rook) & castle.rook_from.bit() != 0;
+        if !at_home {
+            return Err(format!("castling right `{symbol}` without king and rook"));
         }
-        found.is_some()
+        self.castling |= 1 << n;
+        Ok(())
     }
 
     /// The square a pawn has just stepped over, whether or not an enemy pawn can take there.
@@ -161,11 +174,21 @@ impl Position {
         let double_step = piece.kind == PieceKind::Pawn && from.rank().abs_diff(to.rank()) == 2;
         self.en_passant =
             double_step.then(|| Square::new(from.file(), (from.rank() + to.rank()) / 2));
+        let halfmove_clock = self.halfmove_clock;
+        self.halfmove_clock = if piece.kind == PieceKind::Pawn || captured.is_some() {
+            0
+        } else {
+            halfmove_clock + 1
+        };
+        if self.side_to_move == Color::Black {
+            self.fullmove_number += 1;
+        }
         self.side_to_move = !self.side_to_move;
         Undo {
             captured,
             castling,
             en_passant,
+            halfmove_clock,
         }
     }
 
@@ -173,6 +196,9 @@ impl Position {
     pub fn unmake(&mut self, m: Move, undo: Undo) {
         let (from, to) = (m.from(), m.to());
         self.side_to_move = !self.side_to_move;
+        if self.side_to_move == Color::Black {
+            self.fullmove_number -= 1;
+        }
         let mut piece = self.remove(to);
         if m.promotion().is_some() {
             piece.kind = PieceKind::Pawn;
@@ -187,6 +213,7 @@ impl Position {
         }
         self.castling = undo.castling;
         self.en_passant = undo.en_passant;
+        self.halfmove_clock = undo.halfmove_clock;
     }
 
     /// Place a piece on an empty square. Together with [`Position::remove`] this is the only
