@@ -66,6 +66,9 @@ pub fn legal_moves(position: &Position) -> MoveList {
         _ => return moves,
     };
     let pins = pins(position, king);
+    if checkers == 0 {
+        push_castling(position, &mut moves);
+    }
     let mut push = |from: Square, targets: Bitboard| {
         moves.push_all(from, targets & allowed & pins.line_of(from));
     };
@@ -84,6 +87,21 @@ pub fn legal_moves(position: &Position) -> MoveList {
         push(from, attacks::rook(from, occupied));
     }
     moves
+}
+
+/// Castling moves of a side that is not in check.
+fn push_castling(position: &Position, moves: &mut MoveList) {
+    let us = position.side_to_move();
+    let occupied = position.occupied();
+    let is_attacked = |square| position.attackers(!us, square, occupied) != 0;
+
+    for castle in position.castling_rights().filter(|c| c.color == us) {
+        let empty = attacks::between(castle.king_from, castle.rook_from);
+        // The king passes over the square the rook lands on.
+        if empty & occupied == 0 && !is_attacked(castle.rook_to) && !is_attacked(castle.king_to) {
+            moves.push(Move::new(castle.king_from, castle.king_to));
+        }
+    }
 }
 
 /// The lines from a king to each slider that would attack it but for one piece of its own.

@@ -31,6 +31,12 @@ impl FromStr for Position {
             Some("b") => Color::Black,
             other => return Err(format!("side to move must be w or b, not {other:?}")),
         };
+        let castling = fields.next().unwrap_or("-");
+        for symbol in castling.chars().filter(|_| castling != "-") {
+            if !position.grant_castling(symbol) {
+                return Err(format!("unknown castling right `{symbol}`"));
+            }
+        }
         for color in [Color::White, Color::Black] {
             let kings = position.pieces(color, PieceKind::King).count_ones();
             if kings != 1 {

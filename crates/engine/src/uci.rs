@@ -1,6 +1,7 @@
 //! The UCI protocol: commands in, replies out.
 
 use crate::fen;
+use crate::movegen::legal_moves;
 use crate::perft::divide;
 use crate::position::Position;
 use std::io::{self, BufRead, Write};
@@ -29,8 +30,8 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "uciok")?;
             }
             ["isready"] => writeln!(out, "readyok")?,
-            ["position", "fen", ref fen @ ..] => {
-                if let Ok(new) = fen.join(" ").parse() {
+            ["position", ref setup @ ..] => {
+                if let Ok(new) = parse_position(setup) {
                     position = new;
                 }
             }
@@ -45,6 +46,25 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
         // A GUI waits for each reply before it sends more.
         out.flush()?;
     }
+}
+
+/// The position described by the words after `position`.
+fn parse_position(setup: &[&str]) -> Result<Position, String> {
+    let end = setup.iter().position(|&word| word == "moves");
+    let (start, moves) = setup.split_at(end.unwrap_or(setup.len()));
+    let mut position: Position = match start {
+        ["startpos"] => fen::START.parse()?,
+        ["fen", fields @ ..] => fields.join(" ").parse()?,
+        _ => return Err("expected `startpos` or `fen <FEN>`".to_owned()),
+    };
+    for text in moves.iter().skip(1) {
+        let m = *legal_moves(&position)
+            .iter()
+            .find(|m| m.to_string() == *text)
+            .ok_or_else(|| format!("illegal move {text}"))?;
+        position.make(m);
+    }
+    Ok(position)
 }
 
 fn go_perft(position: &mut Position, depth: u32, out: &mut impl Write) -> io::Result<()> {

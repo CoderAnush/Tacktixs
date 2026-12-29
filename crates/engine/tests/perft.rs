@@ -134,3 +134,93 @@ fn black_moves_pawns_down_the_board() {
     let moves = legal_moves("fen 7k/p7/1P6/8/8/8/8/7K b - - 0 1");
     assert_eq!(moves, ["a7a5", "a7a6", "a7b6", "h8g7", "h8g8", "h8h7"]);
 }
+
+#[test]
+fn a_move_list_is_played_from_the_given_position() {
+    // After 1. e4 e5 the queen has 4 moves, the bishop 5, the king 1, knights 5, pawns 14.
+    assert_eq!(legal_moves("startpos moves e2e4 e7e5").len(), 29);
+    assert_eq!(
+        legal_moves("fen 4r2k/8/8/8/8/8/4R3/4K3 b - - 0 1 moves e8e2"),
+        ["e1d1", "e1e2", "e1f1"]
+    );
+}
+
+/// Which castling moves are legal in `position <position>`.
+fn castling_moves(position: &str) -> Vec<String> {
+    let mut moves = legal_moves(position);
+    moves.retain(|m| ["e1g1", "e1c1", "e8g8", "e8c8"].contains(&m.as_str()));
+    moves
+}
+
+#[test]
+fn castling_needs_the_right_to_castle() {
+    let castling = |rights: &str| castling_moves(&format!("fen r3k2r/8/8/8/8/8/8/R3K2R {rights}"));
+
+    assert_eq!(castling("w KQkq - 0 1"), ["e1c1", "e1g1"]);
+    assert_eq!(castling("w Kq - 0 1"), ["e1g1"]);
+    assert_eq!(castling("w Qk - 0 1"), ["e1c1"]);
+    assert!(castling("w kq - 0 1").is_empty());
+    assert!(castling("w - - 0 1").is_empty());
+    assert_eq!(castling("b KQkq - 0 1"), ["e8c8", "e8g8"]);
+    assert_eq!(castling("b Kq - 0 1"), ["e8c8"]);
+}
+
+#[test]
+fn castling_needs_every_square_between_king_and_rook_to_be_empty() {
+    assert!(castling_moves("startpos").is_empty());
+    assert_eq!(
+        castling_moves("fen 4k3/8/8/8/8/8/8/RN2K2R w KQ - 0 1"),
+        ["e1g1"]
+    );
+    assert_eq!(
+        castling_moves("fen 4k3/8/8/8/8/8/8/R3K1NR w KQ - 0 1"),
+        ["e1c1"]
+    );
+}
+
+#[test]
+fn a_king_cannot_castle_out_of_through_or_into_check() {
+    let white_castles_against =
+        |black: &str| castling_moves(&format!("fen {black}/8/8/8/8/8/8/R3K2R w KQ - 0 1"));
+
+    assert!(white_castles_against("k3r3").is_empty(), "out of check");
+    assert_eq!(white_castles_against("k4r2"), ["e1c1"], "through f1");
+    assert_eq!(white_castles_against("k5r1"), ["e1c1"], "into g1");
+    assert_eq!(white_castles_against("3r3k"), ["e1g1"], "through d1");
+    assert_eq!(white_castles_against("2r4k"), ["e1g1"], "into c1");
+    // Only the rook crosses b1 or stands on h1 or a1, and it may be attacked.
+    assert_eq!(white_castles_against("1r5k"), ["e1c1", "e1g1"]);
+    assert_eq!(white_castles_against("r6k"), ["e1c1", "e1g1"]);
+    assert_eq!(white_castles_against("k6r"), ["e1c1", "e1g1"]);
+}
+
+#[test]
+fn castling_moves_the_rook_as_well() {
+    let rook_moves = |moves: &str| {
+        let position = format!("fen r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 moves {moves}");
+        let mut moves = legal_moves(&position);
+        moves.retain(|m| ["f1", "d1"].contains(&&m[..2]) && m.ends_with('5'));
+        moves
+    };
+
+    assert_eq!(rook_moves("e1g1 a8b8"), ["f1f5"]);
+    assert_eq!(rook_moves("e1c1 a8b8"), ["d1d5"]);
+}
+
+#[test]
+fn the_right_to_castle_is_lost_for_good_when_king_or_rook_moves_or_the_rook_is_taken() {
+    let castling = |moves: &str| {
+        castling_moves(&format!(
+            "fen r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 moves {moves}"
+        ))
+    };
+
+    assert!(castling("e1e2 a8b8 e2e1 b8a8").is_empty(), "king moved");
+    assert_eq!(castling("a1b1 e8e7 b1a1 e7e8"), ["e1g1"], "a1 rook moved");
+    assert_eq!(castling("h1g1 e8e7 g1h1 e7e8"), ["e1c1"], "h1 rook moved");
+
+    // The bishop takes the h8 rook; the other rook then goes to h8 but cannot castle.
+    let rook_replaced = "fen r3k2r/8/8/8/3B4/8/8/4K3 w kq - 0 1 \
+                         moves d4h8 a8a7 h8c3 a7h7 c3b2 h7h8 b2a1";
+    assert!(castling_moves(rook_replaced).is_empty(), "rook was taken");
+}

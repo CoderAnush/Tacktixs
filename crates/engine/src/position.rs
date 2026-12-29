@@ -3,6 +3,43 @@
 use crate::attacks;
 use crate::types::{Bitboard, Color, Move, Piece, PieceKind, Square, first_square};
 
+/// One of the four ways to castle.
+#[derive(Debug)]
+pub struct Castle {
+    pub color: Color,
+    pub king_from: Square,
+    pub king_to: Square,
+    pub rook_from: Square,
+    pub rook_to: Square,
+    /// How FEN writes the right to castle this way.
+    pub(crate) symbol: char,
+}
+
+impl Castle {
+    const fn new(color: Color, symbol: char, rook_file: u8, king_to: u8, rook_to: u8) -> Castle {
+        let rank = match color {
+            Color::White => 0,
+            Color::Black => 7,
+        };
+        Castle {
+            color,
+            king_from: Square::new(4, rank),
+            king_to: Square::new(king_to, rank),
+            rook_from: Square::new(rook_file, rank),
+            rook_to: Square::new(rook_to, rank),
+            symbol,
+        }
+    }
+}
+
+/// In FEN order.
+static CASTLES: [Castle; 4] = [
+    Castle::new(Color::White, 'K', 7, 6, 5),
+    Castle::new(Color::White, 'Q', 0, 2, 3),
+    Castle::new(Color::Black, 'k', 7, 6, 5),
+    Castle::new(Color::Black, 'q', 0, 2, 3),
+];
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Position {
     by_kind: [Bitboard; 6],
@@ -10,11 +47,14 @@ pub struct Position {
     /// The same pieces again, for asking what stands on a square.
     board: [Option<Piece>; 64],
     pub(crate) side_to_move: Color,
+    /// Bit `n` is the right to `CASTLES[n]`.
+    castling: u8,
 }
 
 /// What [`Position::make`] cannot recompute when the move is taken back.
 pub struct Undo {
     captured: Option<Piece>,
+    castling: u8,
 }
 
 impl Position {
@@ -25,6 +65,7 @@ impl Position {
             by_color: [0; 2],
             board: [None; 64],
             side_to_move: Color::White,
+            castling: 0,
         }
     }
 
@@ -48,6 +89,26 @@ impl Position {
         self.by_color[0] | self.by_color[1]
     }
 
+    /// The ways to castle that either side still has a right to, in FEN order. The king and
+    /// rook of each stand on their original squares.
+    pub fn castling_rights(&self) -> impl Iterator<Item = &'static Castle> {
+        let rights = self.castling;
+        CASTLES
+            .iter()
+            .enumerate()
+            .filter(move |(n, _)| rights & 1 << n != 0)
+            .map(|(_, castle)| castle)
+    }
+
+    /// Give the right to castle that FEN writes as `symbol`; `false` if there is none.
+    pub(crate) fn grant_castling(&mut self, symbol: char) -> bool {
+        let found = CASTLES.iter().position(|castle| castle.symbol == symbol);
+        if let Some(n) = found {
+            self.castling |= 1 << n;
+        }
+        found.is_some()
+    }
+
     pub fn king(&self, color: Color) -> Square {
         first_square(self.pieces(color, PieceKind::King))
     }
@@ -67,14 +128,25 @@ impl Position {
     /// [`Position::unmake`] with the same move to take it back.
     pub fn make(&mut self, m: Move) -> Undo {
         let (from, to) = (m.from(), m.to());
+        let castling = self.castling;
         let captured = self.piece_on(to);
         if captured.is_some() {
             self.remove(to);
         }
         let piece = self.remove(from);
         self.put(piece, to);
+        if let Some(castle) = castle_by(piece, m) {
+            let rook = self.remove(castle.rook_from);
+            self.put(rook, castle.rook_to);
+        }
+        for (n, castle) in CASTLES.iter().enumerate() {
+            let home = castle.king_from.bit() | castle.rook_from.bit();
+            if home & (from.bit() | to.bit()) != 0 {
+                self.castling &= !(1 << n);
+            }
+        }
         self.side_to_move = !self.side_to_move;
-        Undo { captured }
+        Undo { captured, castling }
     }
 
     /// Take back `m`, the last move made.
@@ -86,6 +158,11 @@ impl Position {
         if let Some(captured) = undo.captured {
             self.put(captured, to);
         }
+        if let Some(castle) = castle_by(piece, m) {
+            let rook = self.remove(castle.rook_to);
+            self.put(rook, castle.rook_from);
+        }
+        self.castling = undo.castling;
     }
 
     /// Place a piece on an empty square. Together with [`Position::remove`] this is the only
@@ -105,4 +182,12 @@ impl Position {
         self.by_color[piece.color as usize] ^= square.bit();
         piece
     }
+}
+
+/// Castling is the only king move that crosses two files.
+fn castle_by(piece: Piece, m: Move) -> Option<&'static Castle> {
+    if piece.kind != PieceKind::King || m.from().file().abs_diff(m.to().file()) != 2 {
+        return None;
+    }
+    CASTLES.iter().find(|castle| castle.king_to == m.to())
 }
