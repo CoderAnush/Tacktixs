@@ -132,6 +132,15 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
             Some("stop") => {
                 stop_search(&mut search_handle, &stop, &mut out)?;
             }
+            Some("bench") => {
+                stop_search(&mut search_handle, &stop, &mut out)?;
+                let depth = words
+                    .get(1)
+                    .and_then(|w| w.parse::<u32>().ok())
+                    .unwrap_or(1);
+                let nodes = search::bench(depth);
+                writeln!(out, "{nodes}")?;
+            }
             Some("quit") => {
                 stop_search(&mut search_handle, &stop, &mut out)?;
                 return Ok(());

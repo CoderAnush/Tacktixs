@@ -35,5 +35,15 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Bench signature
+        shell: bash
+        run: |
+          expected=$(cat crates/engine/bench.txt | tr -d '[:space:]')
+          actual=$(echo bench | cargo run --release 2>/dev/null | tr -d '[:space:]')
+          echo "Expected: $expected  Actual: $actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Bench signature mismatch: expected $expected, got $actual"
+            exit 1
+          fi
       - name: Deep perft
         run: cargo test --release --test perft -- --ignored
