@@ -13,20 +13,22 @@ Study and analysis use only: Tacktixs is not meant for assistance during live ra
 
 Requires the stable Rust toolchain (via `rustup`) and, on Windows, the Visual Studio Build Tools with the C++ workload. Windows Smart App Control must be off, because it blocks freshly compiled executables (symptom: `os error 4551`).
 
-```
-cargo build --release
-cargo test
-```
-
-The engine is a UCI program: run `target/release/tacktixs` (or point a chess GUI or `fastchess` at it) and send `uci`, `isready`, `quit`.
-
-**Keep build output out of OneDrive (ADR 0005).** Set `CARGO_TARGET_DIR` to a folder outside the synced tree, for example `C:\data\tacktixs\target`, once per machine:
+**First, keep build output out of OneDrive (ADR 0005).** Set `CARGO_TARGET_DIR` to a folder outside the synced tree, once per machine, then **open a new terminal** (`setx` only affects terminals opened afterwards):
 
 ```
 setx CARGO_TARGET_DIR C:\data\tacktixs\target
 ```
 
-With it set, binaries are under `%CARGO_TARGET_DIR%\release\` instead of `target/`. CI uses the default location.
+Then build and test:
+
+```
+cargo build --release
+cargo test
+```
+
+With the variable set, binaries are under `%CARGO_TARGET_DIR%\release\` instead of `target/`. CI uses the default location.
+
+The engine is a UCI program: point a chess GUI or `fastchess` at `tacktixs.exe` (or run it and send `uci`, `isready`, `quit`).
 
 ## Where things are
 

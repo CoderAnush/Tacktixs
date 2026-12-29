@@ -6,7 +6,3 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-
-[[bin]]
-name = "tacktixs"
-path = "src/main.rs"
