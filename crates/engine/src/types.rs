@@ -30,6 +30,20 @@ pub enum PieceKind {
     King,
 }
 
+impl PieceKind {
+    /// The lower-case letter that FEN and UCI use.
+    pub const fn letter(self) -> char {
+        match self {
+            PieceKind::Pawn => 'p',
+            PieceKind::Knight => 'n',
+            PieceKind::Bishop => 'b',
+            PieceKind::Rook => 'r',
+            PieceKind::Queen => 'q',
+            PieceKind::King => 'k',
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Piece {
     pub color: Color,
@@ -101,7 +115,7 @@ pub fn squares(mut set: Bitboard) -> impl Iterator<Item = Square> {
     })
 }
 
-/// A move in 16 bits: exactly what UCI notation says, the two squares and nothing else.
+/// A move in 16 bits: exactly what UCI notation says, two squares and perhaps a promotion.
 /// What else the move does follows from the position it is played in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Move(u16);
@@ -109,6 +123,22 @@ pub struct Move(u16);
 impl Move {
     pub const fn new(from: Square, to: Square) -> Move {
         Move(from.0 as u16 | (to.0 as u16) << 6)
+    }
+
+    pub const fn promoting(from: Square, to: Square, promotion: PieceKind) -> Move {
+        Move(Move::new(from, to).0 | (promotion as u16) << 12)
+    }
+
+    /// The piece a pawn becomes with this move.
+    pub const fn promotion(self) -> Option<PieceKind> {
+        // Zero, the number of the pawn, stands for no promotion.
+        match self.0 >> 12 {
+            1 => Some(PieceKind::Knight),
+            2 => Some(PieceKind::Bishop),
+            3 => Some(PieceKind::Rook),
+            4 => Some(PieceKind::Queen),
+            _ => None,
+        }
     }
 
     pub const fn from(self) -> Square {
@@ -122,6 +152,10 @@ impl Move {
 
 impl fmt::Display for Move {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}{}", self.from(), self.to())
+        write!(f, "{}{}", self.from(), self.to())?;
+        match self.promotion() {
+            Some(kind) => write!(f, "{}", kind.letter()),
+            None => Ok(()),
+        }
     }
 }

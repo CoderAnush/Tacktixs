@@ -269,3 +269,42 @@ fn en_passant_answers_a_check_by_the_pawn_that_just_moved() {
     // Taking the pawn does not help against a check by another piece.
     assert!(!is_legal("fen 2r1k3/8/8/3pP3/8/8/8/2K5 w - d6 0 1", "e5d6"));
 }
+
+#[test]
+fn a_pawn_reaching_the_last_rank_promotes_to_each_piece() {
+    // By pushing and by capturing; b8 is a knight, d8 is empty.
+    let mut white = legal_moves("fen 1n5k/2P5/8/8/8/8/8/K7 w - - 0 1");
+    white.retain(|m| m.starts_with("c7"));
+    assert_eq!(
+        white,
+        [
+            "c7b8b", "c7b8n", "c7b8q", "c7b8r", "c7c8b", "c7c8n", "c7c8q", "c7c8r"
+        ]
+    );
+
+    let mut black = legal_moves("fen k7/8/8/8/8/8/7p/K7 b - - 0 1");
+    black.retain(|m| m.starts_with("h2"));
+    assert_eq!(black, ["h2h1b", "h2h1n", "h2h1q", "h2h1r"]);
+}
+
+#[test]
+fn a_promoted_piece_moves_as_what_it_became() {
+    let after = |promotion: &str| {
+        let position = format!("fen 8/2P5/8/8/8/8/k7/7K w - - 0 1 moves {promotion} a2a1");
+        let mut moves = legal_moves(&position);
+        moves.retain(|m| m.starts_with("c8"));
+        moves
+    };
+
+    assert_eq!(after("c7c8n"), ["c8a7", "c8b6", "c8d6", "c8e7"]);
+    assert_eq!(after("c7c8b").len(), 7);
+    assert_eq!(after("c7c8r").len(), 14);
+    assert_eq!(after("c7c8q").len(), 21);
+}
+
+#[test]
+fn a_pinned_pawn_may_promote_only_by_taking_the_pinner() {
+    let mut moves = legal_moves("fen 3b3k/2P5/1K6/8/8/8/8/8 w - - 0 1");
+    moves.retain(|m| m.starts_with("c7"));
+    assert_eq!(moves, ["c7d8b", "c7d8n", "c7d8q", "c7d8r"]);
+}

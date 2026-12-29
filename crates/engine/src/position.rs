@@ -143,7 +143,11 @@ impl Position {
         if captured.is_some() {
             self.remove(taken_on);
         }
-        self.put(piece, to);
+        let arriving = Piece {
+            kind: m.promotion().unwrap_or(piece.kind),
+            ..piece
+        };
+        self.put(arriving, to);
         if let Some(castle) = castle_by(piece, m) {
             let rook = self.remove(castle.rook_from);
             self.put(rook, castle.rook_to);
@@ -169,7 +173,10 @@ impl Position {
     pub fn unmake(&mut self, m: Move, undo: Undo) {
         let (from, to) = (m.from(), m.to());
         self.side_to_move = !self.side_to_move;
-        let piece = self.remove(to);
+        let mut piece = self.remove(to);
+        if m.promotion().is_some() {
+            piece.kind = PieceKind::Pawn;
+        }
         self.put(piece, from);
         if let Some(captured) = undo.captured {
             self.put(captured, capture_square(piece, m, undo.en_passant));

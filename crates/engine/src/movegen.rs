@@ -8,6 +8,13 @@ use std::ops::Deref;
 /// More than any position reachable in chess has legal moves (the record is 218).
 const MAX_MOVES: usize = 256;
 
+const PROMOTIONS: [PieceKind; 4] = [
+    PieceKind::Queen,
+    PieceKind::Knight,
+    PieceKind::Rook,
+    PieceKind::Bishop,
+];
+
 /// The moves of one position, kept on the stack.
 pub struct MoveList {
     moves: [Move; MAX_MOVES],
@@ -70,13 +77,22 @@ pub fn legal_moves(position: &Position) -> MoveList {
         push_castling(position, &mut moves);
     }
     push_en_passant(position, &mut moves);
+    for from in squares(position.pieces(us, PieceKind::Pawn)) {
+        let targets = pawn_targets(position, from) & allowed & pins.line_of(from);
+        for to in squares(targets) {
+            if matches!(to.rank(), 0 | 7) {
+                for kind in PROMOTIONS {
+                    moves.push(Move::promoting(from, to, kind));
+                }
+            } else {
+                moves.push(Move::new(from, to));
+            }
+        }
+    }
     let mut push = |from: Square, targets: Bitboard| {
         moves.push_all(from, targets & allowed & pins.line_of(from));
     };
 
-    for from in squares(position.pieces(us, PieceKind::Pawn)) {
-        push(from, pawn_targets(position, from));
-    }
     for from in squares(position.pieces(us, PieceKind::Knight)) {
         push(from, attacks::knight(from));
     }
