@@ -66,6 +66,8 @@ struct SearchState<'a> {
     node_limit: Option<u64>,
     /// Set when we should abort the search.
     aborted: bool,
+    /// Hash history for repetition detection.
+    hash_history: Vec<u64>,
 }
 
 impl SearchState<'_> {
@@ -136,18 +138,49 @@ pub fn search(
         time_limit,
         node_limit: limits.nodes,
         aborted: false,
+        hash_history: Vec::with_capacity(128),
     };
 
     let mut best_move = moves[0];
+    let mut prev_score = 0i32;
 
     // Iterative deepening.
     for depth in 1..=max_depth {
-        let score = alpha_beta(&mut state, depth, -MATE_SCORE, MATE_SCORE, 0);
+        let score = if depth <= 3 {
+            alpha_beta(&mut state, depth, -MATE_SCORE, MATE_SCORE, 0, true)
+        } else {
+            let mut window = 25i32;
+            let mut a = prev_score - window;
+            let mut b = prev_score + window;
+            let mut s;
+            loop {
+                s = alpha_beta(&mut state, depth, a, b, 0, true);
+                if state.aborted {
+                    break;
+                }
+                if s <= a {
+                    a = (a - window).max(-MATE_SCORE);
+                    window *= 2;
+                } else if s >= b {
+                    b = (b + window).min(MATE_SCORE);
+                    window *= 2;
+                } else {
+                    break;
+                }
+                if window > 1000 {
+                    a = -MATE_SCORE;
+                    b = MATE_SCORE;
+                }
+            }
+            s
+        };
 
         if state.aborted && depth > 1 {
             // Don't use results from an incomplete search (except depth 1).
             break;
         }
+
+        prev_score = score;
 
         // Collect the PV from the TT.
         let pv = extract_pv_safe(state.position, state.tt, depth);
@@ -200,7 +233,14 @@ pub fn search(
 }
 
 /// Alpha-beta search (negamax framework).
-fn alpha_beta(state: &mut SearchState, depth: i32, mut alpha: i32, beta: i32, ply: i32) -> i32 {
+fn alpha_beta(
+    state: &mut SearchState,
+    depth: i32,
+    mut alpha: i32,
+    beta: i32,
+    ply: i32,
+    allow_null: bool,
+) -> i32 {
     if state.should_stop() {
         return 0;
     }
@@ -214,6 +254,11 @@ fn alpha_beta(state: &mut SearchState, depth: i32, mut alpha: i32, beta: i32, pl
     let hash = state.position.hash();
     let is_root = ply == 0;
 
+    // Repetition detection: a repeated position is a draw.
+    if !is_root && state.hash_history.contains(&hash) {
+        return 0;
+    }
+
     // Probe the transposition table.
     let mut tt_move = NULL_MOVE;
     if let Some(entry) = state.tt.probe(hash) {
@@ -226,6 +271,40 @@ fn alpha_beta(state: &mut SearchState, depth: i32, mut alpha: i32, beta: i32, pl
                 Bound::Upper if tt_score <= alpha => return tt_score,
                 _ => {}
             }
+        }
+    }
+
+    // Check if the side to move is in check (needed for null-move pruning).
+    let stm = state.position.side_to_move();
+    let king_sq = state.position.king(stm);
+    let in_check = state
+        .position
+        .attackers(!stm, king_sq, state.position.occupied())
+        != 0;
+
+    // Null-move pruning: if we can pass the turn and our opponent still can't
+    // beat beta, then this position is very likely good enough to cause a cutoff.
+    // Skip when: in check, at root, previous move was null, or side has only
+    // pawns and king (zugzwang risk).
+    const NULL_R: i32 = 3;
+    if allow_null
+        && !is_root
+        && !in_check
+        && depth > NULL_R
+        && !is_pawn_endgame(state.position, stm)
+    {
+        state.hash_history.push(hash);
+        let null_undo = state.position.make_null_move();
+        let null_score = -alpha_beta(state, depth - 1 - NULL_R, -beta, -beta + 1, ply + 1, false);
+        state.position.unmake_null_move(null_undo);
+        state.hash_history.pop();
+
+        if state.aborted {
+            return 0;
+        }
+
+        if null_score >= beta {
+            return beta;
         }
     }
 
@@ -259,10 +338,26 @@ fn alpha_beta(state: &mut SearchState, depth: i32, mut alpha: i32, beta: i32, pl
     let mut best_score = -MATE_SCORE;
     let mut bound = Bound::Upper; // Assume we fail low.
 
-    for (m, _) in &scored_moves {
+    for (i, (m, _)) in scored_moves.iter().enumerate() {
+        state.hash_history.push(hash);
         let undo = state.position.make(*m);
-        let score = -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1);
+
+        // Principal Variation Search: search the first move with full window,
+        // then try a null window for the rest. Re-search with full window on
+        // fail high.
+        let score = if i == 0 {
+            -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true)
+        } else {
+            let zw = -alpha_beta(state, depth - 1, -alpha - 1, -alpha, ply + 1, true);
+            if zw > alpha && zw < beta && !state.aborted {
+                -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true)
+            } else {
+                zw
+            }
+        };
+
         state.position.unmake(*m, undo);
+        state.hash_history.pop();
 
         if state.aborted {
             return 0;
@@ -373,6 +468,13 @@ fn mvv_lva_score(position: &Position, m: Move) -> i32 {
     victim_value * 100 - attacker_value
 }
 
+fn is_pawn_endgame(position: &Position, color: Color) -> bool {
+    let non_pawn_non_king = position.all_of(color)
+        & !position.pieces(color, PieceKind::King)
+        & !position.pieces(color, PieceKind::Pawn);
+    non_pawn_non_king == 0
+}
+
 /// Move ordering score: TT move first, then MVV-LVA for captures, then quiet moves.
 fn move_order_score(position: &Position, m: Move, tt_move: Move) -> i32 {
     if m == tt_move {
@@ -467,11 +569,12 @@ pub fn bench(tt: &mut TranspositionTable) -> u64 {
             time_limit,
             node_limit: None,
             aborted: false,
+            hash_history: Vec::new(),
         };
 
         let max_depth = BENCH_DEPTH as i32;
         for depth in 1..=max_depth {
-            alpha_beta(&mut state, depth, -MATE_SCORE, MATE_SCORE, 0);
+            alpha_beta(&mut state, depth, -MATE_SCORE, MATE_SCORE, 0, true);
         }
 
         total_nodes += state.nodes;
