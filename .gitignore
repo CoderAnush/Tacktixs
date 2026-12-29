@@ -19,3 +19,6 @@ venv/
 .remember/
 .claude/settings.local.json
 .scratch/
+
+# Agent worktrees
+.claude/worktrees/

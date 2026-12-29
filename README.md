@@ -9,6 +9,25 @@ Study and analysis use only: Tacktixs is not meant for assistance during live ra
 
 **Status:** planning complete, implementation starting. Engine strength is reported as a measured rating against anchor engines (see `docs/adr/0001-engine-mode-targets-a-measured-rating.md`); it does not claim "Stockfish level".
 
+## Build and run
+
+Requires the stable Rust toolchain (via `rustup`) and, on Windows, the Visual Studio Build Tools with the C++ workload. Windows Smart App Control must be off, because it blocks freshly compiled executables (symptom: `os error 4551`).
+
+```
+cargo build --release
+cargo test
+```
+
+The engine is a UCI program: run `target/release/tacktixs` (or point a chess GUI or `fastchess` at it) and send `uci`, `isready`, `quit`.
+
+**Keep build output out of OneDrive (ADR 0005).** Set `CARGO_TARGET_DIR` to a folder outside the synced tree, for example `C:\data\tacktixs\target`, once per machine:
+
+```
+setx CARGO_TARGET_DIR C:\data\tacktixs\target
+```
+
+With it set, binaries are under `%CARGO_TARGET_DIR%\release\` instead of `target/`. CI uses the default location.
+
 ## Where things are
 
 - `GLOSSARY.md`: the project's vocabulary (Engine Mode, Human Mode, Practical move, ...).
