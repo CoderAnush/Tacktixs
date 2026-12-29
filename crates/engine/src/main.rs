@@ -1,12 +1,15 @@
 mod attacks;
+mod eval;
 mod fen;
 mod magic;
 mod movegen;
 mod perft;
 mod position;
 mod search;
+mod tt;
 mod types;
 mod uci;
+mod zobrist;
 
 use std::io;
 
