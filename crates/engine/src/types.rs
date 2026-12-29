@@ -21,6 +21,7 @@ impl Not for Color {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub enum PieceKind {
     Pawn,
     Knight,
