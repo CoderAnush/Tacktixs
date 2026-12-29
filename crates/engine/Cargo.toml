@@ -1,0 +1,8 @@
+[package]
+name = "tacktixs"
+description = "Tacktixs: a from-scratch UCI chess engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
