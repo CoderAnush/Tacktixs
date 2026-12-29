@@ -47,6 +47,7 @@ impl FromStr for Position {
         if position.attackers(us, their_king, position.occupied()) != 0 {
             return Err(format!("{:?} is in check but not to move", !us));
         }
+        position.recompute_hash();
         Ok(position)
     }
 }

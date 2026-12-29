@@ -2,6 +2,7 @@
 
 use crate::attacks;
 use crate::types::{Bitboard, Color, Move, Piece, PieceKind, Square, first_square};
+use crate::zobrist;
 
 /// One of the four ways to castle.
 #[derive(Debug)]
@@ -53,6 +54,8 @@ pub struct Position {
     /// Moves by either side since the last capture or pawn move.
     pub(crate) halfmove_clock: u32,
     pub(crate) fullmove_number: u32,
+    /// Zobrist hash of the position, maintained incrementally.
+    hash: u64,
 }
 
 /// What [`Position::make`] cannot recompute when the move is taken back.
@@ -61,6 +64,7 @@ pub struct Undo {
     castling: u8,
     en_passant: Option<Square>,
     halfmove_clock: u32,
+    hash: u64,
 }
 
 impl Position {
@@ -75,6 +79,7 @@ impl Position {
             en_passant: None,
             halfmove_clock: 0,
             fullmove_number: 1,
+            hash: 0,
         }
     }
 
@@ -130,6 +135,36 @@ impl Position {
         self.en_passant
     }
 
+    /// The Zobrist hash of this position.
+    pub fn hash(&self) -> u64 {
+        self.hash
+    }
+
+    /// Recompute the Zobrist hash from scratch. Called after FEN parsing.
+    pub(crate) fn recompute_hash(&mut self) {
+        let mut h: u64 = 0;
+        for (sq_idx, slot) in self.board.iter().enumerate() {
+            if let Some(piece) = slot {
+                let sq = Square::new((sq_idx % 8) as u8, (sq_idx / 8) as u8);
+                h ^= zobrist::piece_square(piece.color, piece.kind, sq);
+            }
+        }
+        if self.side_to_move == Color::Black {
+            h ^= zobrist::side_to_move();
+        }
+        h ^= zobrist::castling(self.castling);
+        if let Some(ep) = self.en_passant {
+            h ^= zobrist::en_passant_file(ep.file());
+        }
+        self.hash = h;
+    }
+
+    /// The castling rights as a bitmask (for Zobrist hashing).
+    #[allow(dead_code)]
+    pub fn castling_mask(&self) -> u8 {
+        self.castling
+    }
+
     pub fn king(&self, color: Color) -> Square {
         first_square(self.pieces(color, PieceKind::King))
     }
@@ -149,9 +184,19 @@ impl Position {
     /// [`Position::unmake`] with the same move to take it back.
     pub fn make(&mut self, m: Move) -> Undo {
         let (from, to) = (m.from(), m.to());
-        let (castling, en_passant) = (self.castling, self.en_passant);
+        let old_castling = self.castling;
+        let old_en_passant = self.en_passant;
+        let old_hash = self.hash;
+        let old_halfmove = self.halfmove_clock;
+
+        // Remove old castling and EP from hash.
+        self.hash ^= zobrist::castling(self.castling);
+        if let Some(ep) = self.en_passant {
+            self.hash ^= zobrist::en_passant_file(ep.file());
+        }
+
         let piece = self.remove(from);
-        let taken_on = capture_square(piece, m, en_passant);
+        let taken_on = capture_square(piece, m, old_en_passant);
         let captured = self.piece_on(taken_on);
         if captured.is_some() {
             self.remove(taken_on);
@@ -174,11 +219,19 @@ impl Position {
         let double_step = piece.kind == PieceKind::Pawn && from.rank().abs_diff(to.rank()) == 2;
         self.en_passant =
             double_step.then(|| Square::new(from.file(), (from.rank() + to.rank()) / 2));
-        let halfmove_clock = self.halfmove_clock;
+
+        // Add new castling and EP to hash.
+        self.hash ^= zobrist::castling(self.castling);
+        if let Some(ep) = self.en_passant {
+            self.hash ^= zobrist::en_passant_file(ep.file());
+        }
+        // Flip side to move.
+        self.hash ^= zobrist::side_to_move();
+
         self.halfmove_clock = if piece.kind == PieceKind::Pawn || captured.is_some() {
             0
         } else {
-            halfmove_clock + 1
+            old_halfmove + 1
         };
         if self.side_to_move == Color::Black {
             self.fullmove_number += 1;
@@ -186,9 +239,10 @@ impl Position {
         self.side_to_move = !self.side_to_move;
         Undo {
             captured,
-            castling,
-            en_passant,
-            halfmove_clock,
+            castling: old_castling,
+            en_passant: old_en_passant,
+            halfmove_clock: old_halfmove,
+            hash: old_hash,
         }
     }
 
@@ -214,6 +268,7 @@ impl Position {
         self.castling = undo.castling;
         self.en_passant = undo.en_passant;
         self.halfmove_clock = undo.halfmove_clock;
+        self.hash = undo.hash;
     }
 
     /// Place a piece on an empty square. Together with [`Position::remove`] this is the only
@@ -223,6 +278,7 @@ impl Position {
         self.by_kind[piece.kind as usize] |= square.bit();
         self.by_color[piece.color as usize] |= square.bit();
         self.board[square.index()] = Some(piece);
+        self.hash ^= zobrist::piece_square(piece.color, piece.kind, square);
     }
 
     fn remove(&mut self, square: Square) -> Piece {
@@ -231,6 +287,7 @@ impl Position {
             .expect("a move only touches squares that hold a piece");
         self.by_kind[piece.kind as usize] ^= square.bit();
         self.by_color[piece.color as usize] ^= square.bit();
+        self.hash ^= zobrist::piece_square(piece.color, piece.kind, square);
         piece
     }
 }

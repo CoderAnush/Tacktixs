@@ -5,9 +5,11 @@ use crate::movegen::legal_moves;
 use crate::perft::divide;
 use crate::position::Position;
 use crate::search::{self, Limits};
+use crate::tt::TranspositionTable;
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 
 const NAME: &str = concat!("Tacktixs ", env!("CARGO_PKG_VERSION"));
@@ -28,38 +30,53 @@ impl Options {
     }
 }
 
+/// Messages sent from the search thread back to the UCI thread.
+enum SearchMsg {
+    Info(String),
+    BestMove(String),
+}
+
+/// A running search, with the resources to reclaim when it finishes.
+struct RunningSearch {
+    handle: thread::JoinHandle<TranspositionTable>,
+    rx: mpsc::Receiver<SearchMsg>,
+}
+
+/// Wait for a running search to finish, draining its output.
 fn stop_search(
-    handle: &mut Option<thread::JoinHandle<Option<String>>>,
+    running: &mut Option<RunningSearch>,
     stop: &AtomicBool,
     out: &mut impl Write,
-) -> io::Result<()> {
-    if let Some(h) = handle.take() {
+) -> io::Result<Option<TranspositionTable>> {
+    if let Some(search) = running.take() {
         stop.store(true, Ordering::Relaxed);
-        if let Ok(Some(bestmove)) = h.join() {
-            writeln!(out, "{bestmove}")?;
+        // Drain info and bestmove messages.
+        for msg in &search.rx {
+            match msg {
+                SearchMsg::Info(info) => writeln!(out, "{info}")?,
+                SearchMsg::BestMove(bm) => writeln!(out, "{bm}")?,
+            }
+        }
+        if let Ok(tt) = search.handle.join() {
+            return Ok(Some(tt));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Answer commands until `quit` or the end of input.
 pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
-    // After a rejected `position` there is nothing to analyse until a valid one arrives;
-    // answering for the previous position instead would mislead.
     let mut position = parse_position(&["startpos"]);
     let mut raw = Vec::new();
     let mut options = Options::new();
-    // A stop flag shared with the search thread.
     let stop = Arc::new(AtomicBool::new(false));
-    // Handle for the running search thread, if any.
-    let mut search_handle: Option<thread::JoinHandle<Option<String>>> = None;
+    let mut running: Option<RunningSearch> = None;
+    let mut tt: Option<TranspositionTable> = Some(TranspositionTable::new(options.hash as usize));
 
     loop {
         raw.clear();
-        // Read bytes, not `String`s: a GUI may send a line that is not valid UTF-8, and that
-        // must be treated as an unknown command rather than ending the engine.
         if input.read_until(b'\n', &mut raw)? == 0 {
-            stop_search(&mut search_handle, &stop, &mut out)?;
+            let _ = stop_search(&mut running, &stop, &mut out)?;
             return Ok(());
         }
         let line = String::from_utf8_lossy(&raw);
@@ -74,11 +91,26 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
             }
             Some("isready") => writeln!(out, "readyok")?,
             Some("setoption") => {
+                // Ensure no search is running before changing options.
+                if let Some(returned_tt) = stop_search(&mut running, &stop, &mut out)? {
+                    tt = Some(returned_tt);
+                }
+                let old_hash = options.hash;
                 parse_setoption(&words, &mut options);
+                if options.hash != old_hash
+                    && let Some(ref mut t) = tt
+                {
+                    t.resize(options.hash as usize);
+                }
             }
             Some("ucinewgame") => {
-                // Reset state: just reset the position for now.
+                if let Some(returned_tt) = stop_search(&mut running, &stop, &mut out)? {
+                    tt = Some(returned_tt);
+                }
                 position = parse_position(&["startpos"]);
+                if let Some(ref mut t) = tt {
+                    t.clear();
+                }
             }
             Some("position") => {
                 position = parse_position(&words[1..])
@@ -88,7 +120,10 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 }
             }
             Some("go") => {
-                stop_search(&mut search_handle, &stop, &mut out)?;
+                // Stop any previous search and reclaim TT.
+                if let Some(returned_tt) = stop_search(&mut running, &stop, &mut out)? {
+                    tt = Some(returned_tt);
+                }
 
                 if words.get(1).copied() == Some("perft") {
                     match (&words[2..], &mut position) {
@@ -103,34 +138,75 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                         Err(error) => writeln!(out, "info string {error}")?,
                         Ok(pos) => {
                             let limits = parse_go_params(&words[1..]);
-                            let is_infinite = limits.infinite;
+                            let limits_is_infinite = limits.infinite;
                             stop.store(false, Ordering::Relaxed);
-                            let pos_clone = pos.clone();
+                            let mut pos_clone = pos.clone();
                             let stop_clone = Arc::clone(&stop);
-                            search_handle = Some(thread::spawn(move || {
-                                let result = search::search(&pos_clone, &limits, stop_clone);
-                                match result.best_move {
-                                    Some(m) => Some(format!("bestmove {m}")),
-                                    // No legal moves (checkmate or stalemate): UCI still
-                                    // expects a bestmove line, so send the null move.
-                                    None => Some("bestmove 0000".to_owned()),
-                                }
-                            }));
 
-                            // For non-infinite searches, wait for the search to finish
-                            // and emit bestmove.
-                            if !is_infinite
-                                && let Some(handle) = search_handle.take()
-                                && let Ok(Some(bestmove)) = handle.join()
-                            {
-                                writeln!(out, "{bestmove}")?;
+                            // Take the TT out for the search thread.
+                            let mut search_tt = tt
+                                .take()
+                                .unwrap_or_else(|| TranspositionTable::new(options.hash as usize));
+
+                            let (tx, rx) = mpsc::channel();
+
+                            let handle = thread::spawn(move || {
+                                let info_tx = tx.clone();
+                                let result = search::search(
+                                    &mut pos_clone,
+                                    &limits,
+                                    stop_clone,
+                                    &mut search_tt,
+                                    &move |info: &str| {
+                                        let _ = info_tx.send(SearchMsg::Info(info.to_owned()));
+                                    },
+                                );
+                                let bestmove = match result.best_move {
+                                    Some(m) => format!("bestmove {m}"),
+                                    None => "bestmove 0000".to_owned(),
+                                };
+                                let _ = tx.send(SearchMsg::BestMove(bestmove));
+                                search_tt
+                            });
+
+                            if !limits_is_infinite {
+                                // For non-infinite searches, wait for completion
+                                // before returning to the command loop.
+                                for msg in &rx {
+                                    match msg {
+                                        SearchMsg::Info(info) => writeln!(out, "{info}")?,
+                                        SearchMsg::BestMove(bm) => {
+                                            writeln!(out, "{bm}")?;
+                                            break;
+                                        }
+                                    }
+                                }
+                                match handle.join() {
+                                    Ok(returned_tt) => tt = Some(returned_tt),
+                                    Err(_) => {
+                                        tt = Some(TranspositionTable::new(options.hash as usize));
+                                    }
+                                }
+                            } else {
+                                running = Some(RunningSearch { handle, rx });
                             }
                         }
                     }
                 }
             }
             Some("stop") => {
-                stop_search(&mut search_handle, &stop, &mut out)?;
+                if let Some(returned_tt) = stop_search(&mut running, &stop, &mut out)? {
+                    tt = Some(returned_tt);
+                }
+            }
+            Some("bench") => {
+                if let Some(returned_tt) = stop_search(&mut running, &stop, &mut out)? {
+                    tt = Some(returned_tt);
+                }
+                let bench_tt =
+                    tt.get_or_insert_with(|| TranspositionTable::new(options.hash as usize));
+                let total = search::bench(bench_tt);
+                writeln!(out, "{total} nodes")?;
             }
             Some("bench") => {
                 stop_search(&mut search_handle, &stop, &mut out)?;
@@ -142,19 +218,17 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "{nodes}")?;
             }
             Some("quit") => {
-                stop_search(&mut search_handle, &stop, &mut out)?;
+                let _ = stop_search(&mut running, &stop, &mut out)?;
                 return Ok(());
             }
             _ => {}
         }
-        // A GUI waits for each reply before it sends more.
         out.flush()?;
     }
 }
 
 /// Parse `setoption name <name> value <value>`.
 fn parse_setoption(words: &[&str], options: &mut Options) {
-    // Find the positions of "name" and "value" keywords.
     let name_pos = words.iter().position(|&w| w == "name");
     let value_pos = words.iter().position(|&w| w == "value");
     let (name, value) = match (name_pos, value_pos) {
@@ -245,7 +319,6 @@ fn parse_position(setup: &[&str]) -> Result<Position, String> {
 
 fn go_perft(position: &mut Position, depth: u32, out: &mut impl Write) -> io::Result<()> {
     if depth == 0 {
-        // Nothing to divide: the only leaf is the position itself.
         return writeln!(out, "Nodes searched: 1");
     }
     let mut total = 0;
