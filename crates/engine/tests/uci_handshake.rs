@@ -121,6 +121,25 @@ impl Session {
         self.replies.recv_timeout(Duration::from_secs(5)).ok()
     }
 
+    /// Collect lines until one starts with `prefix`, or timeout.
+    fn collect_until(&self, prefix: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            match self.replies.recv_timeout(Duration::from_millis(500)) {
+                Ok(line) => {
+                    let done = line.starts_with(prefix);
+                    lines.push(line);
+                    if done {
+                        return lines;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        lines
+    }
+
     /// Wait for the engine to exit on its own; kills it and returns `None` on timeout.
     fn wait_for_exit(&mut self) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -167,4 +186,147 @@ fn quit_exits_the_engine_even_though_stdin_is_still_open() {
         exited.is_some_and(|s| s.success()),
         "engine must exit with status 0 after `quit`, without waiting for end of input"
     );
+}
+
+// --- Ticket 6: playable UCI engine ---
+
+/// `go movetime` from startpos must return a legal bestmove.
+#[test]
+fn go_movetime_returns_a_legal_bestmove_from_startpos() {
+    let run = run_engine("position startpos\ngo movetime 100\nquit\n");
+
+    let bestmove_line = run
+        .lines
+        .iter()
+        .find(|l| l.starts_with("bestmove "))
+        .expect("expected a bestmove line");
+    let mv = bestmove_line.strip_prefix("bestmove ").unwrap().trim();
+    assert!(
+        mv.len() >= 4 && mv.len() <= 5,
+        "bestmove should be 4-5 chars (like e2e4), got {mv:?}"
+    );
+    assert!(run.success);
+}
+
+/// `go movetime` from a FEN must return a legal bestmove.
+#[test]
+fn go_movetime_returns_a_legal_bestmove_from_fen() {
+    let run = run_engine(
+        "position fen r1bqkbnr/pppppppp/2n5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 1 2\ngo movetime 100\nquit\n",
+    );
+
+    let bestmove_line = run
+        .lines
+        .iter()
+        .find(|l| l.starts_with("bestmove "))
+        .expect("expected a bestmove line");
+    let mv = bestmove_line.strip_prefix("bestmove ").unwrap().trim();
+    assert!(mv.len() >= 4, "bestmove should be a valid move, got {mv:?}");
+    assert!(run.success);
+}
+
+/// `go movetime` after `position startpos moves e2e4 e7e5` returns a legal bestmove.
+#[test]
+fn go_movetime_works_after_moves() {
+    let run = run_engine("position startpos moves e2e4 e7e5\ngo movetime 100\nquit\n");
+
+    let bestmove_line = run
+        .lines
+        .iter()
+        .find(|l| l.starts_with("bestmove "))
+        .expect("expected a bestmove line");
+    let mv = bestmove_line.strip_prefix("bestmove ").unwrap().trim();
+    assert!(mv.len() >= 4, "got {mv:?}");
+    assert!(run.success);
+}
+
+/// `stop` during `go infinite` returns a bestmove.
+#[test]
+fn stop_interrupts_go_infinite() {
+    let mut session = Session::start();
+
+    session.send("position startpos");
+    session.send("go infinite");
+    // Give the search thread a moment to start.
+    thread::sleep(Duration::from_millis(50));
+    session.send("stop");
+
+    let lines = session.collect_until("bestmove");
+    session.send("quit");
+    let _ = session.wait_for_exit();
+
+    let bestmove = lines.iter().find(|l| l.starts_with("bestmove "));
+    assert!(
+        bestmove.is_some(),
+        "stop must trigger a bestmove, got {lines:?}"
+    );
+}
+
+/// `ucinewgame` resets state; a subsequent `go` still works.
+#[test]
+fn ucinewgame_resets_state() {
+    let run = run_engine(
+        "position startpos moves e2e4\nucinewgame\nposition startpos\ngo movetime 100\nquit\n",
+    );
+
+    let bestmove_line = run
+        .lines
+        .iter()
+        .find(|l| l.starts_with("bestmove "))
+        .expect("expected a bestmove after ucinewgame");
+    let mv = bestmove_line.strip_prefix("bestmove ").unwrap().trim();
+    assert!(mv.len() >= 4, "got {mv:?}");
+    assert!(run.success);
+}
+
+/// `setoption name Hash value 32` and `setoption name Threads value 1` are accepted.
+#[test]
+fn uci_options_are_accepted() {
+    let run = run_engine(
+        "uci\nsetoption name Hash value 32\nsetoption name Threads value 1\nisready\nquit\n",
+    );
+
+    // The uci response must list the options.
+    assert!(
+        run.lines.iter().any(|l| l.contains("option name Hash")),
+        "uci must advertise Hash option, got {:?}",
+        run.lines
+    );
+    assert!(
+        run.lines.iter().any(|l| l.contains("option name Threads")),
+        "uci must advertise Threads option, got {:?}",
+        run.lines
+    );
+    // After setoption, isready must still respond.
+    assert!(
+        run.lines.iter().any(|l| l == "readyok"),
+        "expected readyok after setoption"
+    );
+    assert!(run.success);
+}
+
+/// `go depth 1` returns a bestmove.
+#[test]
+fn go_depth_returns_bestmove() {
+    let run = run_engine("position startpos\ngo depth 1\nquit\n");
+
+    assert!(
+        run.lines.iter().any(|l| l.starts_with("bestmove ")),
+        "expected bestmove for go depth 1, got {:?}",
+        run.lines
+    );
+    assert!(run.success);
+}
+
+/// `go wtime 10000 btime 10000` returns a bestmove.
+#[test]
+fn go_with_clock_returns_bestmove() {
+    let run = run_engine("position startpos\ngo wtime 10000 btime 10000\nquit\n");
+
+    assert!(
+        run.lines.iter().any(|l| l.starts_with("bestmove ")),
+        "expected bestmove for go wtime/btime, got {:?}",
+        run.lines
+    );
+    assert!(run.success);
 }

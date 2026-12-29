@@ -4,6 +4,7 @@ mod magic;
 mod movegen;
 mod perft;
 mod position;
+mod search;
 mod types;
 mod uci;
 

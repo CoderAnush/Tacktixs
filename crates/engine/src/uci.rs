@@ -4,10 +4,43 @@ use crate::fen;
 use crate::movegen::legal_moves;
 use crate::perft::divide;
 use crate::position::Position;
+use crate::search::{self, Limits};
 use std::io::{self, BufRead, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 const NAME: &str = concat!("Tacktixs ", env!("CARGO_PKG_VERSION"));
 const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
+
+/// UCI options stored by the engine.
+struct Options {
+    hash: u32,
+    threads: u32,
+}
+
+impl Options {
+    fn new() -> Options {
+        Options {
+            hash: 16,
+            threads: 1,
+        }
+    }
+}
+
+fn stop_search(
+    handle: &mut Option<thread::JoinHandle<Option<String>>>,
+    stop: &AtomicBool,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    if let Some(h) = handle.take() {
+        stop.store(true, Ordering::Relaxed);
+        if let Ok(Some(bestmove)) = h.join() {
+            writeln!(out, "{bestmove}")?;
+        }
+    }
+    Ok(())
+}
 
 /// Answer commands until `quit` or the end of input.
 pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
@@ -15,43 +48,171 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
     // answering for the previous position instead would mislead.
     let mut position = parse_position(&["startpos"]);
     let mut raw = Vec::new();
+    let mut options = Options::new();
+    // A stop flag shared with the search thread.
+    let stop = Arc::new(AtomicBool::new(false));
+    // Handle for the running search thread, if any.
+    let mut search_handle: Option<thread::JoinHandle<Option<String>>> = None;
 
     loop {
         raw.clear();
         // Read bytes, not `String`s: a GUI may send a line that is not valid UTF-8, and that
         // must be treated as an unknown command rather than ending the engine.
         if input.read_until(b'\n', &mut raw)? == 0 {
+            stop_search(&mut search_handle, &stop, &mut out)?;
             return Ok(());
         }
         let line = String::from_utf8_lossy(&raw);
         let words: Vec<&str> = line.split_whitespace().collect();
-        match words[..] {
-            ["uci"] => {
+        match words.first().copied() {
+            Some("uci") => {
                 writeln!(out, "id name {NAME}")?;
                 writeln!(out, "id author {AUTHOR}")?;
+                writeln!(out, "option name Hash type spin default 16 min 1 max 1024")?;
+                writeln!(out, "option name Threads type spin default 1 min 1 max 1")?;
                 writeln!(out, "uciok")?;
             }
-            ["isready"] => writeln!(out, "readyok")?,
-            ["position", ref setup @ ..] => {
-                position =
-                    parse_position(setup).map_err(|error| format!("invalid position: {error}"));
+            Some("isready") => writeln!(out, "readyok")?,
+            Some("setoption") => {
+                parse_setoption(&words, &mut options);
+            }
+            Some("ucinewgame") => {
+                // Reset state: just reset the position for now.
+                position = parse_position(&["startpos"]);
+            }
+            Some("position") => {
+                position = parse_position(&words[1..])
+                    .map_err(|error| format!("invalid position: {error}"));
                 if let Err(error) = &position {
                     writeln!(out, "info string {error}")?;
                 }
             }
-            ["go", "perft", ref depth @ ..] => match (depth, &mut position) {
-                (_, Err(error)) => writeln!(out, "info string {error}")?,
-                ([depth], Ok(position)) if let Ok(depth) = depth.parse() => {
-                    go_perft(position, depth, &mut out)?;
+            Some("go") => {
+                stop_search(&mut search_handle, &stop, &mut out)?;
+
+                if words.get(1).copied() == Some("perft") {
+                    match (&words[2..], &mut position) {
+                        (_, Err(error)) => writeln!(out, "info string {error}")?,
+                        ([depth], Ok(position)) if let Ok(depth) = depth.parse() => {
+                            go_perft(position, depth, &mut out)?;
+                        }
+                        _ => writeln!(out, "info string usage: go perft <depth>")?,
+                    }
+                } else {
+                    match &position {
+                        Err(error) => writeln!(out, "info string {error}")?,
+                        Ok(pos) => {
+                            let limits = parse_go_params(&words[1..]);
+                            let is_infinite = limits.infinite;
+                            stop.store(false, Ordering::Relaxed);
+                            let pos_clone = pos.clone();
+                            let stop_clone = Arc::clone(&stop);
+                            search_handle = Some(thread::spawn(move || {
+                                let result = search::search(&pos_clone, &limits, stop_clone);
+                                match result.best_move {
+                                    Some(m) => Some(format!("bestmove {m}")),
+                                    // No legal moves (checkmate or stalemate): UCI still
+                                    // expects a bestmove line, so send the null move.
+                                    None => Some("bestmove 0000".to_owned()),
+                                }
+                            }));
+
+                            // For non-infinite searches, wait for the search to finish
+                            // and emit bestmove.
+                            if !is_infinite
+                                && let Some(handle) = search_handle.take()
+                                && let Ok(Some(bestmove)) = handle.join()
+                            {
+                                writeln!(out, "{bestmove}")?;
+                            }
+                        }
+                    }
                 }
-                _ => writeln!(out, "info string usage: go perft <depth>")?,
-            },
-            ["quit"] => return Ok(()),
+            }
+            Some("stop") => {
+                stop_search(&mut search_handle, &stop, &mut out)?;
+            }
+            Some("quit") => {
+                stop_search(&mut search_handle, &stop, &mut out)?;
+                return Ok(());
+            }
             _ => {}
         }
         // A GUI waits for each reply before it sends more.
         out.flush()?;
     }
+}
+
+/// Parse `setoption name <name> value <value>`.
+fn parse_setoption(words: &[&str], options: &mut Options) {
+    // Find the positions of "name" and "value" keywords.
+    let name_pos = words.iter().position(|&w| w == "name");
+    let value_pos = words.iter().position(|&w| w == "value");
+    let (name, value) = match (name_pos, value_pos) {
+        (Some(n), Some(v)) if n + 1 < v && v + 1 < words.len() => {
+            let name = words[n + 1..v].join(" ");
+            let value = words[v + 1..].join(" ");
+            (name, value)
+        }
+        _ => return,
+    };
+    match name.as_str() {
+        "Hash" => {
+            if let Ok(v) = value.parse::<u32>() {
+                options.hash = v.clamp(1, 1024);
+            }
+        }
+        "Threads" => {
+            if let Ok(v) = value.parse::<u32>() {
+                options.threads = v.clamp(1, 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parse the words after `go` into search limits.
+fn parse_go_params(words: &[&str]) -> Limits {
+    let mut limits = Limits::default();
+    let mut i = 0;
+    while i < words.len() {
+        match words[i] {
+            "wtime" => {
+                i += 1;
+                limits.wtime = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "btime" => {
+                i += 1;
+                limits.btime = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "winc" => {
+                i += 1;
+                limits.winc = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "binc" => {
+                i += 1;
+                limits.binc = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "movetime" => {
+                i += 1;
+                limits.movetime = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "depth" => {
+                i += 1;
+                limits.depth = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "nodes" => {
+                i += 1;
+                limits.nodes = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "infinite" => {
+                limits.infinite = true;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    limits
 }
 
 /// The position described by the words after `position`.
