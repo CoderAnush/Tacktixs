@@ -479,4 +479,3 @@ pub fn bench(tt: &mut TranspositionTable) -> u64 {
 
     total_nodes
 }
-
