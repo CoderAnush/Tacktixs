@@ -16,17 +16,11 @@ pub fn king(from: Square) -> Bitboard {
 }
 
 pub fn rook(from: Square, occupied: Bitboard) -> Bitboard {
-    ray_attacks(0, from, occupied)
-        | ray_attacks(1, from, occupied)
-        | ray_attacks(2, from, occupied)
-        | ray_attacks(3, from, occupied)
+    crate::magic::rook_attacks(from, occupied)
 }
 
 pub fn bishop(from: Square, occupied: Bitboard) -> Bitboard {
-    ray_attacks(4, from, occupied)
-        | ray_attacks(5, from, occupied)
-        | ray_attacks(6, from, occupied)
-        | ray_attacks(7, from, occupied)
+    crate::magic::bishop_attacks(from, occupied)
 }
 
 /// The squares strictly between `from` and `to`; empty unless they share a rank, file or
@@ -107,18 +101,4 @@ const fn step_table(steps: &[(i8, i8)], reach: u8) -> [Bitboard; 64] {
 /// The table of the direction that leads from `from` to `to`, if there is one.
 fn ray_towards(from: Square, to: Square) -> Option<&'static [Bitboard; 64]> {
     RAYS.iter().find(|ray| ray[from.index()] & to.bit() != 0)
-}
-
-fn ray_attacks(direction: usize, from: Square, occupied: Bitboard) -> Bitboard {
-    let ray = RAYS[direction][from.index()];
-    let blockers = ray & occupied;
-    if blockers == 0 {
-        return ray;
-    }
-    let nearest = if direction.is_multiple_of(2) {
-        blockers.trailing_zeros()
-    } else {
-        63 - blockers.leading_zeros()
-    };
-    ray ^ RAYS[direction][nearest as usize]
 }
