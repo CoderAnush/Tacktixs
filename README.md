@@ -30,6 +30,19 @@ With the variable set, binaries are under `%CARGO_TARGET_DIR%\release\` instead 
 
 The engine is a UCI program: point a chess GUI or `fastchess` at `tacktixs.exe` (or run it and send `uci`, `isready`, `quit`).
 
+`go perft N` counts the legal move sequences of length `N` from the current position, split by first move:
+
+```
+position startpos moves e2e4
+go perft 3
+```
+
+The published reference counts are checked by `cargo test`. The deepest ones need an optimised build and are ignored by default:
+
+```
+cargo test --release --test perft -- --ignored
+```
+
 ## Where things are
 
 - `GLOSSARY.md`: the project's vocabulary (Engine Mode, Human Mode, Practical move, ...).
