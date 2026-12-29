@@ -36,23 +36,12 @@ fn parse_perft(run: &Run) -> Perft {
 }
 
 /// Perft of `position <position>`, checked for divide lines that add up to the total.
-fn perft_within(limit: Duration, position: &str, depth: u32) -> u64 {
+fn perft_within(limit: Duration, position: &str, depth: usize) -> u64 {
     let input = format!("position {position}\ngo perft {depth}\nquit\n");
     let perft = parse_perft(&run_engine_within(limit, input.as_bytes()));
     let sum: u64 = perft.divide.iter().map(|(_, count)| count).sum();
     assert_eq!(sum, perft.total, "divide must add up to the total");
     perft.total
-}
-
-/// Assert the published node counts of `position` for depths 1, 2, 3, ...
-fn assert_perft(position: &str, expected: &[u64]) {
-    for (depth, &nodes) in (1..).zip(expected) {
-        assert_eq!(
-            perft_within(6 * PROMPT, position, depth),
-            nodes,
-            "perft {depth} of {position}"
-        );
-    }
 }
 
 #[test]
@@ -70,11 +59,6 @@ fn divide_lists_every_first_move_with_its_count_and_then_the_total() {
     );
     assert!(perft.divide.iter().all(|&(_, count)| count == 20));
     assert_eq!(perft.total, 400);
-}
-
-#[test]
-fn start_position_matches_the_published_counts() {
-    assert_perft("startpos", &[20, 400, 8_902]);
 }
 
 /// The legal moves of `position <position>`, sorted.
@@ -307,4 +291,133 @@ fn a_pinned_pawn_may_promote_only_by_taking_the_pinner() {
     let mut moves = legal_moves("fen 3b3k/2P5/1K6/8/8/8/8/8 w - - 0 1");
     moves.retain(|m| m.starts_with("c7"));
     assert_eq!(moves, ["c7d8b", "c7d8n", "c7d8q", "c7d8r"]);
+}
+
+/// A reference position and its published node counts for depths 1, 2, 3, ...
+struct Reference {
+    position: &'static str,
+    counts: &'static [u64],
+}
+
+// Source: https://www.chessprogramming.org/Perft_Results
+const START_POSITION: Reference = Reference {
+    position: "startpos",
+    counts: &[20, 400, 8_902, 197_281, 4_865_609, 119_060_324],
+};
+const KIWIPETE: Reference = Reference {
+    position: "fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -",
+    counts: &[48, 2_039, 97_862, 4_085_603, 193_690_690],
+};
+const POSITION_3: Reference = Reference {
+    position: "fen 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+    counts: &[14, 191, 2_812, 43_238, 674_624, 11_030_083, 178_633_661],
+};
+const POSITION_4: Reference = Reference {
+    position: "fen r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+    counts: &[6, 264, 9_467, 422_333, 15_833_292, 706_045_033],
+};
+const POSITION_4_MIRRORED: Reference = Reference {
+    position: "fen r2q1rk1/pP1p2pp/Q4n2/bbp1p3/Np6/1B3NBn/pPPP1PPP/R3K2R b KQ - 0 1",
+    counts: POSITION_4.counts,
+};
+const POSITION_5: Reference = Reference {
+    position: "fen rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+    counts: &[44, 1_486, 62_379, 2_103_487, 89_941_194],
+};
+const POSITION_6: Reference = Reference {
+    position: "fen r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+    counts: &[46, 2_079, 89_890, 3_894_594, 164_075_551],
+};
+
+impl Reference {
+    fn check(&self, depths: impl IntoIterator<Item = usize>) {
+        for depth in depths {
+            assert_eq!(
+                perft_within(30 * PROMPT, self.position, depth),
+                self.counts[depth - 1],
+                "perft {depth} of {}",
+                self.position
+            );
+        }
+    }
+
+    /// Every depth that an unoptimised engine counts within seconds.
+    fn check_shallow(&self) {
+        let shallow = self.counts.iter().filter(|&&nodes| nodes < 5_000_000);
+        self.check(1..=shallow.count());
+    }
+
+    fn check_deepest(&self) {
+        self.check([self.counts.len()]);
+    }
+}
+
+#[test]
+fn start_position_matches_the_published_counts() {
+    START_POSITION.check_shallow();
+}
+
+#[test]
+fn kiwipete_matches_the_published_counts() {
+    KIWIPETE.check_shallow();
+}
+
+#[test]
+fn position_3_matches_the_published_counts() {
+    POSITION_3.check_shallow();
+}
+
+#[test]
+fn position_4_matches_the_published_counts() {
+    POSITION_4.check_shallow();
+    POSITION_4_MIRRORED.check_shallow();
+}
+
+#[test]
+fn position_5_matches_the_published_counts() {
+    POSITION_5.check_shallow();
+}
+
+#[test]
+fn position_6_matches_the_published_counts() {
+    POSITION_6.check_shallow();
+}
+
+// The deep counts need an optimised engine: `cargo test --release --test perft -- --ignored`.
+
+#[test]
+#[ignore = "deep: run with --release"]
+fn deep_start_position_matches_the_published_count_at_depth_6() {
+    START_POSITION.check_deepest();
+}
+
+#[test]
+#[ignore = "deep: run with --release"]
+fn deep_kiwipete_matches_the_published_count_at_depth_5() {
+    KIWIPETE.check_deepest();
+}
+
+#[test]
+#[ignore = "deep: run with --release"]
+fn deep_position_3_matches_the_published_counts_at_depths_6_and_7() {
+    POSITION_3.check([6, 7]);
+}
+
+#[test]
+#[ignore = "deep: run with --release"]
+fn deep_position_4_matches_the_published_counts_at_depths_5_and_6() {
+    POSITION_4.check([5, 6]);
+    POSITION_4_MIRRORED.check([5]);
+}
+
+#[test]
+#[ignore = "deep: run with --release"]
+fn deep_position_5_matches_the_published_count_at_depth_5() {
+    POSITION_5.check_deepest();
+}
+
+#[test]
+#[ignore = "deep: run with --release"]
+fn deep_position_6_matches_the_published_count_at_depth_5() {
+    POSITION_6.check_deepest();
 }
