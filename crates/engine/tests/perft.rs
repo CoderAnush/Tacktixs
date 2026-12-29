@@ -224,3 +224,48 @@ fn the_right_to_castle_is_lost_for_good_when_king_or_rook_moves_or_the_rook_is_t
                          moves d4h8 a8a7 h8c3 a7h7 c3b2 h7h8 b2a1";
     assert!(castling_moves(rook_replaced).is_empty(), "rook was taken");
 }
+
+fn is_legal(position: &str, m: &str) -> bool {
+    legal_moves(position).iter().any(|legal| legal == m)
+}
+
+#[test]
+fn en_passant_is_possible_only_right_after_the_double_step() {
+    let line = "startpos moves e2e4 a7a6 e4e5 d7d5";
+    assert!(is_legal(line, "e5d6"));
+    assert!(!is_legal(line, "e5f6"), "f7 has not moved");
+    assert!(!is_legal(&format!("{line} a2a3 a6a5"), "e5d6"), "too late");
+    assert!(
+        !is_legal("startpos moves e2e4 d7d6 e4e5 d6d5", "e5d6"),
+        "two single steps"
+    );
+
+    assert!(is_legal("startpos moves a2a3 d7d5 a3a4 d5d4 e2e4", "d4e3"));
+    assert!(is_legal("fen 4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6"));
+    assert!(!is_legal("fen 4k3/8/8/3pP3/8/8/8/4K3 w - - 0 1", "e5d6"));
+}
+
+#[test]
+fn en_passant_removes_the_captured_pawn() {
+    // With d5 cleared the rook can go there.
+    let position = "fen 4k3/8/8/3pP3/8/8/8/3RK3 w - d6 0 1 moves e5d6 e8f8";
+    assert!(is_legal(position, "d1d5"));
+    assert!(!is_legal(position, "d1d6"), "the capturing pawn is there");
+}
+
+#[test]
+fn en_passant_may_not_expose_the_king() {
+    // Neither pawn is pinned on its own, but the capture lifts both off the fifth rank.
+    assert!(!is_legal("fen 4k3/8/8/K2pP2r/8/8/8/8 w - d6 0 1", "e5d6"));
+    // The capturing pawn is pinned on its file.
+    assert!(!is_legal("fen 4r2k/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6"));
+    // The captured pawn was shielding the king from the bishop.
+    assert!(!is_legal("fen 7k/6b1/8/3Pp3/3K4/8/8/8 w - e6 0 1", "d5e6"));
+}
+
+#[test]
+fn en_passant_answers_a_check_by_the_pawn_that_just_moved() {
+    assert!(is_legal("fen 4k3/8/8/3pP3/2K5/8/8/8 w - d6 0 1", "e5d6"));
+    // Taking the pawn does not help against a check by another piece.
+    assert!(!is_legal("fen 2r1k3/8/8/3pP3/8/8/8/2K5 w - d6 0 1", "e5d6"));
+}

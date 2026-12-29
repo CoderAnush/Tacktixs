@@ -37,6 +37,12 @@ impl FromStr for Position {
                 return Err(format!("unknown castling right `{symbol}`"));
             }
         }
+        position.en_passant = match fields.next().unwrap_or("-") {
+            "-" => None,
+            name => Some(
+                Square::parse(name).ok_or_else(|| format!("unknown en passant square `{name}`"))?,
+            ),
+        };
         for color in [Color::White, Color::Black] {
             let kings = position.pieces(color, PieceKind::King).count_ones();
             if kings != 1 {

@@ -49,12 +49,14 @@ pub struct Position {
     pub(crate) side_to_move: Color,
     /// Bit `n` is the right to `CASTLES[n]`.
     castling: u8,
+    pub(crate) en_passant: Option<Square>,
 }
 
 /// What [`Position::make`] cannot recompute when the move is taken back.
 pub struct Undo {
     captured: Option<Piece>,
     castling: u8,
+    en_passant: Option<Square>,
 }
 
 impl Position {
@@ -66,6 +68,7 @@ impl Position {
             board: [None; 64],
             side_to_move: Color::White,
             castling: 0,
+            en_passant: None,
         }
     }
 
@@ -109,6 +112,11 @@ impl Position {
         found.is_some()
     }
 
+    /// The square a pawn has just stepped over, whether or not an enemy pawn can take there.
+    pub fn en_passant(&self) -> Option<Square> {
+        self.en_passant
+    }
+
     pub fn king(&self, color: Color) -> Square {
         first_square(self.pieces(color, PieceKind::King))
     }
@@ -128,12 +136,13 @@ impl Position {
     /// [`Position::unmake`] with the same move to take it back.
     pub fn make(&mut self, m: Move) -> Undo {
         let (from, to) = (m.from(), m.to());
-        let castling = self.castling;
-        let captured = self.piece_on(to);
-        if captured.is_some() {
-            self.remove(to);
-        }
+        let (castling, en_passant) = (self.castling, self.en_passant);
         let piece = self.remove(from);
+        let taken_on = capture_square(piece, m, en_passant);
+        let captured = self.piece_on(taken_on);
+        if captured.is_some() {
+            self.remove(taken_on);
+        }
         self.put(piece, to);
         if let Some(castle) = castle_by(piece, m) {
             let rook = self.remove(castle.rook_from);
@@ -145,8 +154,15 @@ impl Position {
                 self.castling &= !(1 << n);
             }
         }
+        let double_step = piece.kind == PieceKind::Pawn && from.rank().abs_diff(to.rank()) == 2;
+        self.en_passant =
+            double_step.then(|| Square::new(from.file(), (from.rank() + to.rank()) / 2));
         self.side_to_move = !self.side_to_move;
-        Undo { captured, castling }
+        Undo {
+            captured,
+            castling,
+            en_passant,
+        }
     }
 
     /// Take back `m`, the last move made.
@@ -156,13 +172,14 @@ impl Position {
         let piece = self.remove(to);
         self.put(piece, from);
         if let Some(captured) = undo.captured {
-            self.put(captured, to);
+            self.put(captured, capture_square(piece, m, undo.en_passant));
         }
         if let Some(castle) = castle_by(piece, m) {
             let rook = self.remove(castle.rook_to);
             self.put(rook, castle.rook_from);
         }
         self.castling = undo.castling;
+        self.en_passant = undo.en_passant;
     }
 
     /// Place a piece on an empty square. Together with [`Position::remove`] this is the only
@@ -181,6 +198,15 @@ impl Position {
         self.by_kind[piece.kind as usize] ^= square.bit();
         self.by_color[piece.color as usize] ^= square.bit();
         piece
+    }
+}
+
+/// Where the piece that `m` captures stands, if it captures: its target, except en passant.
+fn capture_square(piece: Piece, m: Move, en_passant: Option<Square>) -> Square {
+    if piece.kind == PieceKind::Pawn && en_passant == Some(m.to()) {
+        Square::new(m.to().file(), m.from().rank())
+    } else {
+        m.to()
     }
 }
 

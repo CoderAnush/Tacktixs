@@ -69,6 +69,7 @@ pub fn legal_moves(position: &Position) -> MoveList {
     if checkers == 0 {
         push_castling(position, &mut moves);
     }
+    push_en_passant(position, &mut moves);
     let mut push = |from: Square, targets: Bitboard| {
         moves.push_all(from, targets & allowed & pins.line_of(from));
     };
@@ -87,6 +88,23 @@ pub fn legal_moves(position: &Position) -> MoveList {
         push(from, attacks::rook(from, occupied));
     }
     moves
+}
+
+/// En passant captures. They are too rare and too odd for the masks used elsewhere (two pawns
+/// leave their squares at once), so each is tried on the board's occupancy.
+fn push_en_passant(position: &Position, moves: &mut MoveList) {
+    let Some(to) = position.en_passant() else {
+        return;
+    };
+    let us = position.side_to_move();
+    let king = position.king(us);
+    for from in squares(attacks::pawn(!us, to) & position.pieces(us, PieceKind::Pawn)) {
+        let taken = Square::new(to.file(), from.rank()).bit();
+        let occupied = position.occupied() ^ from.bit() ^ taken | to.bit();
+        if position.attackers(!us, king, occupied) & !taken == 0 {
+            moves.push(Move::new(from, to));
+        }
+    }
 }
 
 /// Castling moves of a side that is not in check.

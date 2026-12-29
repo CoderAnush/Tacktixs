@@ -47,6 +47,14 @@ impl Square {
         Square(rank * 8 + file)
     }
 
+    /// Read a square from its name, such as `e4`.
+    pub fn parse(name: &str) -> Option<Square> {
+        match *name.as_bytes() {
+            [file @ b'a'..=b'h', rank @ b'1'..=b'8'] => Some(Square::new(file - b'a', rank - b'1')),
+            _ => None,
+        }
+    }
+
     pub const fn file(self) -> u8 {
         self.0 % 8
     }
