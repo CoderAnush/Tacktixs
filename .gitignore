@@ -1,0 +1,21 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Data, networks and tool output (live under C:\data\tacktixs; see ADR 0005)
+/data/
+*.binpack
+*.pgn.zst
+*.parquet
+*.nnue
+
+# Local tooling
+.remember/
+.claude/settings.local.json
+.scratch/
