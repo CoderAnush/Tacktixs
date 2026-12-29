@@ -33,6 +33,8 @@ pub struct TtEntry {
     _pad: [u8; 3],
 }
 
+const _: () = assert!(std::mem::size_of::<TtEntry>() == 16);
+
 impl TtEntry {
     const EMPTY: TtEntry = TtEntry {
         key32: 0,
