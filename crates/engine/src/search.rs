@@ -74,9 +74,8 @@ pub fn search(position: &Position, limits: &Limits, stop: Arc<AtomicBool>) -> Se
     // For now we just use the first legal move; a future ticket will add real search.
     // But we still respect time and stop signals.
     let mut best = moves[0];
+    let mut nodes_searched: u64 = 0;
 
-    // If we have a depth limit, do a trivial 1-ply evaluation to pick captures over quiet moves.
-    // This gives slightly more interesting play than always picking the first move.
     if limits.depth.unwrap_or(1) >= 1 {
         let mut best_score = i32::MIN;
         for &m in moves.iter() {
@@ -88,12 +87,12 @@ pub fn search(position: &Position, limits: &Limits, stop: Arc<AtomicBool>) -> Se
             {
                 break;
             }
-            if let Some(max_nodes) = limits.nodes {
-                // Each move evaluation counts as one node.
-                if max_nodes == 0 {
-                    break;
-                }
+            if let Some(max) = limits.nodes
+                && nodes_searched >= max
+            {
+                break;
             }
+            nodes_searched += 1;
             let score = move_score(position, m);
             if score > best_score {
                 best_score = score;

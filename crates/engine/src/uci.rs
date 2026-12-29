@@ -28,6 +28,20 @@ impl Options {
     }
 }
 
+fn stop_search(
+    handle: &mut Option<thread::JoinHandle<Option<String>>>,
+    stop: &AtomicBool,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    if let Some(h) = handle.take() {
+        stop.store(true, Ordering::Relaxed);
+        if let Ok(Some(bestmove)) = h.join() {
+            writeln!(out, "{bestmove}")?;
+        }
+    }
+    Ok(())
+}
+
 /// Answer commands until `quit` or the end of input.
 pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
     // After a rejected `position` there is nothing to analyse until a valid one arrives;
@@ -45,14 +59,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
         // Read bytes, not `String`s: a GUI may send a line that is not valid UTF-8, and that
         // must be treated as an unknown command rather than ending the engine.
         if input.read_until(b'\n', &mut raw)? == 0 {
-            // Input ended. If a search is running, stop it and emit bestmove.
-            if let Some(handle) = search_handle.take() {
-                stop.store(true, Ordering::Relaxed);
-                if let Ok(Some(bestmove)) = handle.join() {
-                    writeln!(out, "{bestmove}")?;
-                    out.flush()?;
-                }
-            }
+            stop_search(&mut search_handle, &stop, &mut out)?;
             return Ok(());
         }
         let line = String::from_utf8_lossy(&raw);
@@ -81,14 +88,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 }
             }
             Some("go") => {
-                // If there is already a search running, wait for it.
-                if let Some(handle) = search_handle.take() {
-                    stop.store(true, Ordering::Relaxed);
-                    if let Ok(Some(bestmove)) = handle.join() {
-                        writeln!(out, "{bestmove}")?;
-                        out.flush()?;
-                    }
-                }
+                stop_search(&mut search_handle, &stop, &mut out)?;
 
                 if words.get(1).copied() == Some("perft") {
                     match (&words[2..], &mut position) {
@@ -130,19 +130,10 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 }
             }
             Some("stop") => {
-                if let Some(handle) = search_handle.take() {
-                    stop.store(true, Ordering::Relaxed);
-                    if let Ok(Some(bestmove)) = handle.join() {
-                        writeln!(out, "{bestmove}")?;
-                    }
-                }
+                stop_search(&mut search_handle, &stop, &mut out)?;
             }
             Some("quit") => {
-                // Stop any running search.
-                if let Some(handle) = search_handle.take() {
-                    stop.store(true, Ordering::Relaxed);
-                    let _ = handle.join();
-                }
+                stop_search(&mut search_handle, &stop, &mut out)?;
                 return Ok(());
             }
             _ => {}
