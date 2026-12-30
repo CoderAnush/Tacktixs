@@ -150,24 +150,27 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
 
                             let (tx, rx) = mpsc::channel();
 
-                            let handle = thread::spawn(move || {
-                                let info_tx = tx.clone();
-                                let result = search::search(
-                                    &mut pos_clone,
-                                    &limits,
-                                    stop_clone,
-                                    &mut search_tt,
-                                    &move |info: &str| {
-                                        let _ = info_tx.send(SearchMsg::Info(info.to_owned()));
-                                    },
-                                );
-                                let bestmove = match result.best_move {
-                                    Some(m) => format!("bestmove {m}"),
-                                    None => "bestmove 0000".to_owned(),
-                                };
-                                let _ = tx.send(SearchMsg::BestMove(bestmove));
-                                search_tt
-                            });
+                            let handle = thread::Builder::new()
+                                .stack_size(8 * 1024 * 1024)
+                                .spawn(move || {
+                                    let info_tx = tx.clone();
+                                    let result = search::search(
+                                        &mut pos_clone,
+                                        &limits,
+                                        stop_clone,
+                                        &mut search_tt,
+                                        &move |info: &str| {
+                                            let _ = info_tx.send(SearchMsg::Info(info.to_owned()));
+                                        },
+                                    );
+                                    let bestmove = match result.best_move {
+                                        Some(m) => format!("bestmove {m}"),
+                                        None => "bestmove 0000".to_owned(),
+                                    };
+                                    let _ = tx.send(SearchMsg::BestMove(bestmove));
+                                    search_tt
+                                })
+                                .expect("spawn search thread");
 
                             if !limits_is_infinite {
                                 // For non-infinite searches, wait for completion

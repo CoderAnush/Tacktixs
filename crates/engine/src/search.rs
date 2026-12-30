@@ -1,11 +1,11 @@
 //! Search: iterative deepening alpha-beta with quiescence search,
-//! transposition table, and MVV-LVA move ordering.
+//! transposition table, killer/history/countermove move ordering, SEE, and LMR.
 
 use crate::eval::{self, MATE_SCORE, MATE_THRESHOLD};
 use crate::movegen::legal_moves;
 use crate::position::Position;
 use crate::tt::{Bound, TranspositionTable};
-use crate::types::{Color, Move, PieceKind, Square};
+use crate::types::{Bitboard, Color, Move, PieceKind, Square, first_square};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -55,6 +55,15 @@ const MAX_DEPTH: i32 = 128;
 /// A null/sentinel move used when no move is available.
 const NULL_MOVE: Move = Move::new(Square::new(0, 0), Square::new(0, 0));
 
+const HISTORY_MAX: i32 = 16384;
+
+fn color_index(c: Color) -> usize {
+    match c {
+        Color::White => 0,
+        Color::Black => 1,
+    }
+}
+
 /// Mutable search state passed through the recursion.
 struct SearchState<'a> {
     position: &'a mut Position,
@@ -64,19 +73,18 @@ struct SearchState<'a> {
     start: Instant,
     time_limit: Option<Duration>,
     node_limit: Option<u64>,
-    /// Set when we should abort the search.
     aborted: bool,
-    /// Hash history for repetition detection.
     hash_history: Vec<u64>,
+    killers: Vec<[Move; 2]>,
+    history: Vec<Vec<Vec<i32>>>,
+    countermove: Vec<Vec<Vec<Move>>>,
 }
 
 impl SearchState<'_> {
-    /// Check whether we should stop searching.
     fn should_stop(&mut self) -> bool {
         if self.aborted {
             return true;
         }
-        // Check every 2048 nodes to avoid overhead.
         if self.nodes & 2047 == 0 {
             if self.stop.load(Ordering::Relaxed) {
                 self.aborted = true;
@@ -97,6 +105,64 @@ impl SearchState<'_> {
         }
         false
     }
+
+    fn update_killer(&mut self, ply: i32, m: Move) {
+        let p = ply as usize;
+        if p < self.killers.len() && self.killers[p][0] != m {
+            self.killers[p][1] = self.killers[p][0];
+            self.killers[p][0] = m;
+        }
+    }
+
+    fn update_history(&mut self, stm: Color, m: Move, bonus: i32) {
+        let ci = color_index(stm);
+        let f = m.from().index();
+        let t = m.to().index();
+        self.history[ci][f][t] = (self.history[ci][f][t] + bonus).clamp(-HISTORY_MAX, HISTORY_MAX);
+    }
+
+    fn update_countermove(&mut self, stm: Color, prev_move: Move, m: Move) {
+        if prev_move != NULL_MOVE {
+            let ci = color_index(!stm);
+            let f = prev_move.from().index();
+            let t = prev_move.to().index();
+            self.countermove[ci][f][t] = m;
+        }
+    }
+
+    fn get_countermove(&self, stm: Color, prev_move: Move) -> Move {
+        if prev_move == NULL_MOVE {
+            return NULL_MOVE;
+        }
+        let ci = color_index(!stm);
+        let f = prev_move.from().index();
+        let t = prev_move.to().index();
+        self.countermove[ci][f][t]
+    }
+}
+
+fn new_search_state<'a>(
+    position: &'a mut Position,
+    tt: &'a mut TranspositionTable,
+    stop: Arc<AtomicBool>,
+    start: Instant,
+    time_limit: Option<Duration>,
+    node_limit: Option<u64>,
+) -> SearchState<'a> {
+    SearchState {
+        position,
+        tt,
+        stop,
+        nodes: 0,
+        start,
+        time_limit,
+        node_limit,
+        aborted: false,
+        hash_history: Vec::with_capacity(128),
+        killers: vec![[NULL_MOVE; 2]; MAX_DEPTH as usize],
+        history: vec![vec![vec![0i32; 64]; 64]; 2],
+        countermove: vec![vec![vec![NULL_MOVE; 64]; 64]; 2],
+    }
 }
 
 /// A callback to emit UCI info lines.
@@ -116,7 +182,6 @@ pub fn search(
         return SearchResult { best_move: None };
     }
 
-    // If only one legal move, return it immediately.
     if moves.len() == 1 {
         return SearchResult {
             best_move: Some(moves[0]),
@@ -129,32 +194,29 @@ pub fn search(
 
     tt.new_search();
 
-    let mut state = SearchState {
-        position,
-        tt,
-        stop,
-        nodes: 0,
-        start,
-        time_limit,
-        node_limit: limits.nodes,
-        aborted: false,
-        hash_history: Vec::with_capacity(128),
-    };
+    let mut state = new_search_state(position, tt, stop, start, time_limit, limits.nodes);
 
     let mut best_move = moves[0];
     let mut prev_score = 0i32;
 
-    // Iterative deepening.
     for depth in 1..=max_depth {
         let score = if depth <= 3 {
-            alpha_beta(&mut state, depth, -MATE_SCORE, MATE_SCORE, 0, true)
+            alpha_beta(
+                &mut state,
+                depth,
+                -MATE_SCORE,
+                MATE_SCORE,
+                0,
+                true,
+                NULL_MOVE,
+            )
         } else {
             let mut window = 25i32;
             let mut a = prev_score - window;
             let mut b = prev_score + window;
             let mut s;
             loop {
-                s = alpha_beta(&mut state, depth, a, b, 0, true);
+                s = alpha_beta(&mut state, depth, a, b, 0, true, NULL_MOVE);
                 if state.aborted {
                     break;
                 }
@@ -176,13 +238,11 @@ pub fn search(
         };
 
         if state.aborted && depth > 1 {
-            // Don't use results from an incomplete search (except depth 1).
             break;
         }
 
         prev_score = score;
 
-        // Collect the PV from the TT.
         let pv = extract_pv_safe(state.position, state.tt, depth);
 
         if !pv.is_empty() {
@@ -214,12 +274,10 @@ pub fn search(
             break;
         }
 
-        // If we found a mate, no need to search deeper.
         if score.abs() > MATE_THRESHOLD {
             break;
         }
 
-        // Soft time management: if we've used more than half our time, stop.
         if let Some(limit) = time_limit
             && state.start.elapsed() >= limit / 2
         {
@@ -240,12 +298,12 @@ fn alpha_beta(
     beta: i32,
     ply: i32,
     allow_null: bool,
+    prev_move: Move,
 ) -> i32 {
     if state.should_stop() {
         return 0;
     }
 
-    // At depth 0, drop into quiescence search.
     if depth <= 0 {
         return quiescence(state, alpha, beta, ply);
     }
@@ -254,12 +312,10 @@ fn alpha_beta(
     let hash = state.position.hash();
     let is_root = ply == 0;
 
-    // Repetition detection: a repeated position is a draw.
     if !is_root && state.hash_history.contains(&hash) {
         return 0;
     }
 
-    // Probe the transposition table.
     let mut tt_move = NULL_MOVE;
     if let Some(entry) = state.tt.probe(hash) {
         tt_move = entry.best_move;
@@ -274,7 +330,6 @@ fn alpha_beta(
         }
     }
 
-    // Check if the side to move is in check (needed for null-move pruning).
     let stm = state.position.side_to_move();
     let king_sq = state.position.king(stm);
     let in_check = state
@@ -282,10 +337,6 @@ fn alpha_beta(
         .attackers(!stm, king_sq, state.position.occupied())
         != 0;
 
-    // Null-move pruning: if we can pass the turn and our opponent still can't
-    // beat beta, then this position is very likely good enough to cause a cutoff.
-    // Skip when: in check, at root, previous move was null, or side has only
-    // pawns and king (zugzwang risk).
     const NULL_R: i32 = 3;
     if allow_null
         && !is_root
@@ -295,7 +346,15 @@ fn alpha_beta(
     {
         state.hash_history.push(hash);
         let null_undo = state.position.make_null_move();
-        let null_score = -alpha_beta(state, depth - 1 - NULL_R, -beta, -beta + 1, ply + 1, false);
+        let null_score = -alpha_beta(
+            state,
+            depth - 1 - NULL_R,
+            -beta,
+            -beta + 1,
+            ply + 1,
+            false,
+            NULL_MOVE,
+        );
         state.position.unmake_null_move(null_undo);
         state.hash_history.pop();
 
@@ -310,25 +369,36 @@ fn alpha_beta(
 
     let moves = legal_moves(state.position);
     if moves.is_empty() {
-        // Checkmate or stalemate.
         let king = state.position.king(state.position.side_to_move());
         let in_check = state.position.attackers(
             !state.position.side_to_move(),
             king,
             state.position.occupied(),
         ) != 0;
-        return if in_check {
-            -(MATE_SCORE - ply) // Checkmate
-        } else {
-            0 // Stalemate
-        };
+        return if in_check { -(MATE_SCORE - ply) } else { 0 };
     }
 
-    // Score and sort moves.
+    let ply_usize = ply as usize;
+    let killers_at_ply = if ply_usize < MAX_DEPTH as usize {
+        state.killers[ply_usize]
+    } else {
+        [NULL_MOVE; 2]
+    };
+    let cm = state.get_countermove(stm, prev_move);
+    let ci = color_index(stm);
+
     let mut scored_moves: Vec<(Move, i32)> = moves
         .iter()
         .map(|&m| {
-            let score = move_order_score(state.position, m, tt_move);
+            let score = move_order_score(
+                state.position,
+                m,
+                tt_move,
+                &killers_at_ply,
+                &state.history,
+                cm,
+                ci,
+            );
             (m, score)
         })
         .collect();
@@ -336,44 +406,89 @@ fn alpha_beta(
 
     let mut best_move = scored_moves[0].0;
     let mut best_score = -MATE_SCORE;
-    let mut bound = Bound::Upper; // Assume we fail low.
+    let mut bound = Bound::Upper;
+    let mut quiets_tried: Vec<Move> = Vec::new();
 
-    for (i, (m, _)) in scored_moves.iter().enumerate() {
+    for (i, &(m, _)) in scored_moves.iter().enumerate() {
+        let is_capture = is_capture_move(state.position, m);
+        let is_promo = m.promotion().is_some();
+
         state.hash_history.push(hash);
-        let undo = state.position.make(*m);
+        let undo = state.position.make(m);
 
-        // Principal Variation Search: search the first move with full window,
-        // then try a null window for the rest. Re-search with full window on
-        // fail high.
-        let score = if i == 0 {
-            -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true)
+        // LMR: reduce depth for late quiet moves
+        let reduction = if i >= 4 && !is_capture && !is_promo && !in_check && depth >= 3 {
+            lmr_reduction(depth, i)
         } else {
-            let zw = -alpha_beta(state, depth - 1, -alpha - 1, -alpha, ply + 1, true);
-            if zw > alpha && zw < beta && !state.aborted {
-                -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true)
+            0
+        };
+
+        let score = if i == 0 {
+            -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true, m)
+        } else {
+            let reduced_depth = if reduction > 0 {
+                (depth - 1 - reduction).max(1)
+            } else {
+                depth - 1
+            };
+            let zw = -alpha_beta(state, reduced_depth, -alpha - 1, -alpha, ply + 1, true, m);
+            if zw > alpha && !state.aborted {
+                if reduction > 0 {
+                    // Re-search at full depth with null window
+                    let full_zw =
+                        -alpha_beta(state, depth - 1, -alpha - 1, -alpha, ply + 1, true, m);
+                    if full_zw > alpha && full_zw < beta && !state.aborted {
+                        -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true, m)
+                    } else {
+                        full_zw
+                    }
+                } else if zw < beta {
+                    -alpha_beta(state, depth - 1, -beta, -alpha, ply + 1, true, m)
+                } else {
+                    zw
+                }
             } else {
                 zw
             }
         };
 
-        state.position.unmake(*m, undo);
+        state.position.unmake(m, undo);
         state.hash_history.pop();
 
         if state.aborted {
             return 0;
         }
 
+        if !is_capture && !is_promo {
+            quiets_tried.push(m);
+        }
+
         if score > best_score {
             best_score = score;
-            best_move = *m;
+            best_move = m;
 
             if score > alpha {
                 alpha = score;
                 bound = Bound::Exact;
 
                 if score >= beta {
-                    state.tt.store(hash, *m, beta, depth, Bound::Lower);
-                    return beta; // fail-hard beta cutoff
+                    state.tt.store(hash, m, beta, depth, Bound::Lower);
+
+                    // Update move ordering heuristics for quiet moves
+                    if !is_capture && !is_promo {
+                        state.update_killer(ply, m);
+                        let bonus = depth * depth;
+                        state.update_history(stm, m, bonus);
+                        state.update_countermove(stm, prev_move, m);
+                        // Penalize quiets that didn't cause cutoff
+                        for &q in &quiets_tried {
+                            if q != m {
+                                state.update_history(stm, q, -bonus);
+                            }
+                        }
+                    }
+
+                    return beta;
                 }
             }
         }
@@ -389,9 +504,12 @@ fn quiescence(state: &mut SearchState, mut alpha: i32, beta: i32, ply: i32) -> i
         return 0;
     }
 
+    if ply >= MAX_DEPTH - 1 {
+        return eval::evaluate(state.position);
+    }
+
     state.nodes += 1;
 
-    // Stand-pat: the static evaluation as a lower bound.
     let stand_pat = eval::evaluate(state.position);
     if stand_pat >= beta {
         return beta;
@@ -411,7 +529,6 @@ fn quiescence(state: &mut SearchState, mut alpha: i32, beta: i32, ply: i32) -> i
         return if in_check { -(MATE_SCORE - ply) } else { 0 };
     }
 
-    // Only search captures (and promotions).
     let mut captures: Vec<(Move, i32)> = moves
         .iter()
         .filter(|m| {
@@ -420,6 +537,7 @@ fn quiescence(state: &mut SearchState, mut alpha: i32, beta: i32, ply: i32) -> i
                 || (state.position.piece_on(m.from()).map(|p| p.kind) == Some(PieceKind::Pawn)
                     && state.position.en_passant() == Some(m.to()))
         })
+        .filter(|&&m| see(state.position, m) >= 0)
         .map(|&m| {
             let score = mvv_lva_score(state.position, m);
             (m, score)
@@ -447,14 +565,122 @@ fn quiescence(state: &mut SearchState, mut alpha: i32, beta: i32, ply: i32) -> i
     alpha
 }
 
-/// MVV-LVA (Most Valuable Victim / Least Valuable Attacker) score for move ordering.
+// --- SEE (Static Exchange Evaluation) ---
+
+fn see_value(kind: PieceKind) -> i32 {
+    match kind {
+        PieceKind::Pawn => 100,
+        PieceKind::Knight => 320,
+        PieceKind::Bishop => 330,
+        PieceKind::Rook => 500,
+        PieceKind::Queen => 900,
+        PieceKind::King => 20000,
+    }
+}
+
+fn least_valuable_attacker(
+    position: &Position,
+    attackers: Bitboard,
+    color: Color,
+) -> Option<(Square, PieceKind)> {
+    for kind in [
+        PieceKind::Pawn,
+        PieceKind::Knight,
+        PieceKind::Bishop,
+        PieceKind::Rook,
+        PieceKind::Queen,
+        PieceKind::King,
+    ] {
+        let pieces = position.pieces(color, kind) & attackers;
+        if pieces != 0 {
+            let sq = first_square(pieces);
+            return Some((sq, kind));
+        }
+    }
+    None
+}
+
+fn see(position: &Position, m: Move) -> i32 {
+    let target = m.to();
+
+    // En passant: pawn captures pawn, always SEE >= 0
+    let is_ep = position.piece_on(m.from()).map(|p| p.kind) == Some(PieceKind::Pawn)
+        && position.en_passant() == Some(target)
+        && position.piece_on(target).is_none();
+    if is_ep {
+        return see_value(PieceKind::Pawn);
+    }
+
+    let mut gain = [0i32; 32];
+    let mut depth = 0usize;
+
+    gain[0] = position
+        .piece_on(target)
+        .map(|p| see_value(p.kind))
+        .unwrap_or(0);
+
+    // Handle promotion: add the value gained
+    if let Some(promo) = m.promotion() {
+        gain[0] += see_value(promo) - see_value(PieceKind::Pawn);
+    }
+
+    let mut attacker_kind = match position.piece_on(m.from()) {
+        Some(p) => p.kind,
+        None => return 0,
+    };
+    let mut occ = position.occupied() ^ m.from().bit();
+    let mut stm = !position.side_to_move();
+
+    loop {
+        depth += 1;
+        if depth >= 32 {
+            break;
+        }
+        gain[depth] = see_value(attacker_kind) - gain[depth - 1];
+
+        // Stand-pat pruning: if even capturing doesn't help
+        if (-gain[depth]).max(gain[depth - 1]) < 0 {
+            break;
+        }
+
+        let attackers_bb = position.attackers(stm, target, occ) & occ;
+        if attackers_bb == 0 {
+            break;
+        }
+
+        let (sq, kind) = match least_valuable_attacker(position, attackers_bb, stm) {
+            Some(v) => v,
+            None => break,
+        };
+        attacker_kind = kind;
+        occ ^= sq.bit();
+        stm = !stm;
+    }
+
+    while depth > 1 {
+        depth -= 1;
+        gain[depth - 1] = -((-gain[depth - 1]).max(gain[depth]));
+    }
+
+    gain[0]
+}
+
+// --- Move ordering ---
+
+fn is_capture_move(position: &Position, m: Move) -> bool {
+    position.piece_on(m.to()).is_some()
+        || (position.piece_on(m.from()).map(|p| p.kind) == Some(PieceKind::Pawn)
+            && position.en_passant() == Some(m.to()))
+}
+
+/// MVV-LVA (Most Valuable Victim / Least Valuable Attacker) score.
 fn mvv_lva_score(position: &Position, m: Move) -> i32 {
     let victim_value = if let Some(captured) = position.piece_on(m.to()) {
         eval::piece_value(captured.kind)
     } else if position.piece_on(m.from()).map(|p| p.kind) == Some(PieceKind::Pawn)
         && position.en_passant() == Some(m.to())
     {
-        eval::piece_value(PieceKind::Pawn) // en passant capture
+        eval::piece_value(PieceKind::Pawn)
     } else {
         0
     };
@@ -464,7 +690,6 @@ fn mvv_lva_score(position: &Position, m: Move) -> i32 {
         .map(|p| eval::piece_value(p.kind))
         .unwrap_or(0);
 
-    // Higher victim value is better, lower attacker value is better.
     victim_value * 100 - attacker_value
 }
 
@@ -475,29 +700,59 @@ fn is_pawn_endgame(position: &Position, color: Color) -> bool {
     non_pawn_non_king == 0
 }
 
-/// Move ordering score: TT move first, then MVV-LVA for captures, then quiet moves.
-fn move_order_score(position: &Position, m: Move, tt_move: Move) -> i32 {
+fn move_order_score(
+    position: &Position,
+    m: Move,
+    tt_move: Move,
+    killers: &[Move; 2],
+    history: &[Vec<Vec<i32>>],
+    countermove: Move,
+    color_idx: usize,
+) -> i32 {
     if m == tt_move {
-        return 1_000_000; // TT move first
+        return 1_000_000;
     }
 
-    let is_capture = position.piece_on(m.to()).is_some()
-        || (position.piece_on(m.from()).map(|p| p.kind) == Some(PieceKind::Pawn)
-            && position.en_passant() == Some(m.to()));
+    let is_capture = is_capture_move(position, m);
 
     if is_capture {
-        return 500_000 + mvv_lva_score(position, m);
+        let see_val = see(position, m);
+        return if see_val >= 0 {
+            500_000 + mvv_lva_score(position, m)
+        } else {
+            -100_000 + mvv_lva_score(position, m)
+        };
     }
 
     if let Some(promo) = m.promotion() {
         return 400_000 + eval::piece_value(promo);
     }
 
-    0 // Quiet moves
+    // Killer moves
+    if m == killers[0] {
+        return 200_000;
+    }
+    if m == killers[1] {
+        return 190_000;
+    }
+
+    // Countermove
+    if m == countermove {
+        return 180_000;
+    }
+
+    // History heuristic
+    history[color_idx][m.from().index()][m.to().index()]
 }
 
-/// Extract the principal variation from the TT without permanently mutating the position.
-/// Returns the PV moves.
+fn lmr_reduction(depth: i32, move_index: usize) -> i32 {
+    let d = depth as f64;
+    let m = move_index as f64;
+    let r = (d.ln() * m.ln() / 2.0) as i32;
+    r.max(1).min(depth - 2)
+}
+
+/// Extract the principal variation from the TT.
 pub fn extract_pv_safe(
     position: &mut Position,
     tt: &TranspositionTable,
@@ -530,7 +785,6 @@ pub fn extract_pv_safe(
         undos.push((tt_move, undo));
     }
 
-    // Undo all moves in reverse.
     for (m, undo) in undos.into_iter().rev() {
         position.unmake(m, undo);
     }
@@ -557,24 +811,21 @@ pub fn bench(tt: &mut TranspositionTable) -> u64 {
         let mut position: Position = fen.parse().expect("bench position is valid");
         tt.new_search();
 
-        let time_limit = None;
         let start = Instant::now();
 
-        let mut state = SearchState {
-            position: &mut position,
-            tt,
-            stop: Arc::clone(&stop),
-            nodes: 0,
-            start,
-            time_limit,
-            node_limit: None,
-            aborted: false,
-            hash_history: Vec::new(),
-        };
+        let mut state = new_search_state(&mut position, tt, Arc::clone(&stop), start, None, None);
 
         let max_depth = BENCH_DEPTH as i32;
         for depth in 1..=max_depth {
-            alpha_beta(&mut state, depth, -MATE_SCORE, MATE_SCORE, 0, true);
+            alpha_beta(
+                &mut state,
+                depth,
+                -MATE_SCORE,
+                MATE_SCORE,
+                0,
+                true,
+                NULL_MOVE,
+            );
         }
 
         total_nodes += state.nodes;
