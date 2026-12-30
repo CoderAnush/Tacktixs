@@ -58,6 +58,12 @@ pub struct Position {
     hash: u64,
 }
 
+/// What [`Position::make_null_move`] needs to undo a null move.
+pub struct NullUndo {
+    en_passant: Option<Square>,
+    hash: u64,
+}
+
 /// What [`Position::make`] cannot recompute when the move is taken back.
 pub struct Undo {
     captured: Option<Piece>,
@@ -178,6 +184,35 @@ impl Position {
             | attacks::king(square) & self.pieces(color, PieceKind::King)
             | attacks::bishop(square, occupied) & (self.pieces(color, PieceKind::Bishop) | queens)
             | attacks::rook(square, occupied) & (self.pieces(color, PieceKind::Rook) | queens)
+    }
+
+    /// Play a null move (pass the turn). Returns the undo information.
+    /// Only legal when the side to move is NOT in check.
+    pub fn make_null_move(&mut self) -> NullUndo {
+        let old_en_passant = self.en_passant;
+        let old_hash = self.hash;
+
+        // Remove old EP from hash.
+        if let Some(ep) = self.en_passant {
+            self.hash ^= zobrist::en_passant_file(ep.file());
+        }
+        self.en_passant = None;
+
+        // Flip side to move.
+        self.hash ^= zobrist::side_to_move();
+        self.side_to_move = !self.side_to_move;
+
+        NullUndo {
+            en_passant: old_en_passant,
+            hash: old_hash,
+        }
+    }
+
+    /// Take back a null move.
+    pub fn unmake_null_move(&mut self, undo: NullUndo) {
+        self.side_to_move = !self.side_to_move;
+        self.en_passant = undo.en_passant;
+        self.hash = undo.hash;
     }
 
     /// Play `m`, which must come from the legal moves of this position. Pass the result to
