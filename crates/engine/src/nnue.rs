@@ -29,6 +29,9 @@ const QA: i32 = 255;
 const QB: i32 = 64;
 /// Maps the network output to centipawns.
 const SCALE: i64 = 400;
+/// Evaluations are clamped to this many centipawns, far below the mate scores (30000 minus
+/// the distance to mate) that search reserves, so a wild network can never look like a mate.
+const MAX_EVAL: i32 = 20_000;
 
 /// Network file magic bytes.
 const MAGIC: [u8; 4] = *b"TACK";
@@ -336,7 +339,8 @@ impl NnueState {
         // QA^2 * QB down to QA * QB, add the bias, then scale to centipawns.
         sum /= i64::from(QA);
         sum += i64::from(net.output_bias);
-        (sum * SCALE / i64::from(QA * QB)) as i32
+        let centipawns = sum * SCALE / i64::from(QA * QB);
+        centipawns.clamp(-i64::from(MAX_EVAL), i64::from(MAX_EVAL)) as i32
     }
 }
 
@@ -491,6 +495,42 @@ mod tests {
             diff < 10.0,
             "int={int_score}, float={float_score:.2}, diff={diff:.2} exceeds tolerance"
         );
+    }
+
+    /// A hand-built network whose every accumulator saturates and whose output weights are at
+    /// the extreme of i16, so the unclamped score would be in the millions of centipawns.
+    fn extreme_network(output_weight: i16, output_bias: i16) -> Network {
+        let hidden = 4usize;
+        let mut data = Vec::new();
+        data.extend_from_slice(&MAGIC);
+        data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
+        data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        for _ in 0..hidden * INPUT_SIZE {
+            data.extend_from_slice(&255i16.to_le_bytes());
+        }
+        for _ in 0..hidden {
+            data.extend_from_slice(&0i16.to_le_bytes());
+        }
+        for _ in 0..hidden * 2 {
+            data.extend_from_slice(&output_weight.to_le_bytes());
+        }
+        data.extend_from_slice(&output_bias.to_le_bytes());
+        Network::from_bytes(&data).unwrap()
+    }
+
+    #[test]
+    fn evaluation_is_clamped_well_below_the_mate_scores() {
+        let pieces = [
+            (Color::White, PieceKind::King, Square::new(4, 0)),
+            (Color::Black, PieceKind::King, Square::new(4, 7)),
+        ];
+        for (weight, bias, sign) in [(i16::MAX, i16::MAX, 1), (i16::MIN, i16::MIN, -1)] {
+            let net = extreme_network(weight, bias);
+            let mut state = NnueState::new(4);
+            state.refresh(&net, &pieces);
+            assert_eq!(state.evaluate(&net, Color::White), sign * MAX_EVAL);
+        }
     }
 
     #[test]

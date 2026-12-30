@@ -98,7 +98,7 @@ class ConversionTests(unittest.TestCase):
                 [f"{START} 0 1 | 25 | 0.5", f"{E4} 0 1 | -20 | 0.5"],
             )
 
-    def test_a_position_in_two_row_groups_is_written_once_with_its_deeper_score(self) -> None:
+    def test_a_position_in_two_row_groups_is_written_once_keeping_the_first(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             self.write_group(folder, "rg_0000_000.parquet", [(START, 25, 20), (D4, 10, 20)])
@@ -106,7 +106,16 @@ class ConversionTests(unittest.TestCase):
             out = folder / "out.txt"
             counts = to_bullet.convert(folder, out)
             self.assertEqual(counts, {"files": 2, "rows_read": 3, "positions_written": 2})
-            self.assertIn(f"{START} 0 1 | 31 | 0.5", out.read_text())
+            self.assertIn(f"{START} 0 1 | 25 | 0.5", out.read_text())
+            self.assertNotIn("| 31 |", out.read_text())
+
+    def test_a_position_repeated_inside_one_file_keeps_its_deepest_score(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.write_group(folder, "rg_0000_000.parquet", [(START, 25, 20), (START, 31, 40)])
+            out = folder / "out.txt"
+            to_bullet.convert(folder, out)
+            self.assertEqual(out.read_text().splitlines(), [f"{START} 0 1 | 31 | 0.5"])
 
     def test_max_limits_the_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
