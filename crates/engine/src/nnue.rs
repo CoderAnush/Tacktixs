@@ -1,18 +1,24 @@
-﻿//! NNUE evaluation: 768Ã¢â€ â€™hiddenÃƒâ€”2Ã¢â€ â€™1 with quantised integer inference
+//! NNUE evaluation: (768 -> HIDDEN) x 2 -> 1 with quantised integer inference
 //! and incremental accumulator updates.
 //!
-//! Architecture: (768 inputs per perspective) Ã¢â€ â€™ L1[HIDDEN] Ãƒâ€” 2 Ã¢â€ â€™ concat Ã¢â€ â€™ L2[1]
+//! Architecture: one 768-input accumulator per side, SCReLU activation, the side to move's
+//! accumulator first, then one output neuron. This is the layout `bullet` trains and saves
+//! (see `tools/trainer`), so its quantised weights load without any transformation.
 //!
-//! Features: 768 = 6 piece types Ãƒâ€” 2 colours Ãƒâ€” 64 squares.
-//! Feature index = (colour * 6 + piece_type) * 64 + square.
-//! "Our" pieces use colour offset 0, "their" pieces use offset 6.
+//! Features: 768 = 2 colours x 6 piece types x 64 squares, from each side's own point of view.
+//! Feature index = (colour * 6 + piece_type) * 64 + square, where colour is 0 for the
+//! perspective's own pieces and 1 for the opponent's, and the board is flipped for Black.
 //!
-//! Quantisation:
-//! - Feature weights/biases: i16, scaled by QA (255)
-//! - Output weights: i16, scaled by QB (64)
-//! - Output bias: i32, scaled by QA*QB
-//! - Accumulators: i16 (incrementally updated)
-//! - CReLU activation: clamp to [0, QA]
+//! Quantisation (QA = 255, QB = 64, eval scale 400):
+//! - Feature weights and biases: i16, scaled by QA
+//! - Output weights: i16, scaled by QB
+//! - Output bias: i16, scaled by QA * QB
+//! - Accumulators: i16, updated incrementally
+//! - SCReLU activation: clamp to [0, QA], then square
+//!
+//! File: a 16-byte header (`TACK`, version, input size, hidden size, little-endian u32s), then
+//! feature weights (feature-major, `HIDDEN` values per feature), feature biases, output
+//! weights, output bias. No padding.
 
 use crate::position::Position;
 use crate::types::{Color, Move, PieceKind, Square, squares};
@@ -21,10 +27,12 @@ use std::path::Path;
 
 const QA: i32 = 255;
 const QB: i32 = 64;
+/// Maps the network output to centipawns.
+const SCALE: i64 = 400;
 
 /// Network file magic bytes.
 const MAGIC: [u8; 4] = *b"TACK";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 /// Maximum hidden layer size we support.
 const MAX_HIDDEN: usize = 512;
@@ -121,11 +129,11 @@ impl Network {
             + fw_count * 2  // feature weights (i16)
             + fb_count * 2  // feature biases (i16)
             + ow_count * 2  // output weights (i16)
-            + 4; // output bias (i32)
+            + 2; // output bias (i16)
 
-        if data.len() < expected_bytes {
+        if data.len() != expected_bytes {
             return Err(format!(
-                "file too short: {}, expected at least {expected_bytes}",
+                "file is {} bytes, expected exactly {expected_bytes} for hidden size {hidden_size}",
                 data.len()
             ));
         }
@@ -141,7 +149,7 @@ impl Network {
         let output_weights = read_i16_vec(&data[offset..], ow_count);
         offset += ow_count * 2;
 
-        let output_bias = i32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+        let output_bias = i32::from(i16::from_le_bytes([data[offset], data[offset + 1]]));
 
         Ok(Network {
             hidden_size,
@@ -309,24 +317,26 @@ impl NnueState {
         let us = &self.accumulators[us_idx];
         let them = &self.accumulators[them_idx];
 
-        let mut sum: i32 = 0;
+        // 64-bit: a squared activation (up to QA^2) times a weight, summed over 2 * hidden
+        // terms, can pass the 32-bit range.
+        let mut sum: i64 = 0;
 
-        // CReLU on "us" accumulator, dotted with output_weights[0..hs]
+        // SCReLU on the side to move's accumulator, with output_weights[0..hs].
         for j in 0..hs {
-            let clamped = (us.values[j] as i32).clamp(0, QA);
-            sum += clamped * net.output_weights[j] as i32;
+            let clamped = i64::from(us.values[j]).clamp(0, i64::from(QA));
+            sum += clamped * clamped * i64::from(net.output_weights[j]);
         }
 
-        // CReLU on "them" accumulator, dotted with output_weights[hs..2*hs]
+        // SCReLU on the other side's accumulator, with output_weights[hs..2*hs].
         for j in 0..hs {
-            let clamped = (them.values[j] as i32).clamp(0, QA);
-            sum += clamped * net.output_weights[hs + j] as i32;
+            let clamped = i64::from(them.values[j]).clamp(0, i64::from(QA));
+            sum += clamped * clamped * i64::from(net.output_weights[hs + j]);
         }
 
-        sum += net.output_bias;
-
-        // Rescale: sum is in units of QA*QB, convert to centipawns
-        sum / (QA * QB / 400)
+        // QA^2 * QB down to QA * QB, add the bias, then scale to centipawns.
+        sum /= i64::from(QA);
+        sum += i64::from(net.output_bias);
+        (sum * SCALE / i64::from(QA * QB)) as i32
     }
 }
 
@@ -365,16 +375,16 @@ pub fn evaluate_float(
     let mut sum = 0.0f64;
     for j in 0..hs {
         let clamped = us_acc[j].clamp(0.0, 1.0);
-        sum += clamped * (net.output_weights[j] as f64 / QB as f64);
+        sum += clamped * clamped * (net.output_weights[j] as f64 / QB as f64);
     }
     for j in 0..hs {
         let clamped = them_acc[j].clamp(0.0, 1.0);
-        sum += clamped * (net.output_weights[hs + j] as f64 / QB as f64);
+        sum += clamped * clamped * (net.output_weights[hs + j] as f64 / QB as f64);
     }
     sum += net.output_bias as f64 / (QA * QB) as f64;
 
     // Convert to centipawns (the float model works in score units, multiply by 400)
-    sum * 400.0
+    sum * SCALE as f64
 }
 
 /// Create a small test network with deterministic weights for unit testing.
@@ -405,7 +415,7 @@ pub fn make_test_network(hidden_size: usize) -> Vec<u8> {
     }
 
     // Output bias
-    let ob: i32 = 100;
+    let ob: i16 = 100;
     data.extend_from_slice(&ob.to_le_bytes());
 
     data
