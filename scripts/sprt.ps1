@@ -40,6 +40,20 @@
 .PARAMETER TimeControl
     Time control string for fastchess. Default "10+0.1".
 
+.PARAMETER NewOptions
+    UCI options for the new engine, as "Name=Value" strings, e.g. "EvalFile=C:\path\net.nnue".
+
+.PARAMETER OldOptions
+    UCI options for the old engine, as "Name=Value" strings.
+
+.PARAMETER Concurrency
+    Games played at once. Default 1. Each game uses one core per engine per search thread, so
+    keep this at half the physical cores or less to keep time controls fair.
+
+.PARAMETER Openings
+    An EPD opening file; positions are used in random order, each played with both colours.
+    Without it every game starts from the initial position.
+
 .EXAMPLE
     .\scripts\sprt.ps1 -NewEngine C:\path\to\new.exe -OldEngine C:\path\to\old.exe
     .\scripts\sprt.ps1 -NewEngine new.exe -OldEngine old.exe -Elo1 10 -MaxGames 5000
@@ -56,7 +70,11 @@ param(
     [double]$Alpha = 0.05,
     [double]$Beta = 0.05,
     [int]$MaxGames = 10000,
-    [string]$TimeControl = "10+0.1"
+    [string]$TimeControl = "10+0.1",
+    [string[]]$NewOptions = @(),
+    [string[]]$OldOptions = @(),
+    [int]$Concurrency = 1,
+    [string]$Openings = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -93,19 +111,21 @@ if (-not (Test-Path $outputDir)) {
 $timestamp = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
 $pgnFile = "$outputDir\sprt_$timestamp.pgn"
 
-# fastchess SPRT: -sprt elo0=X elo1=Y alpha=A beta=B
-$sprtArg = "elo0=$Elo0 elo1=$Elo1 alpha=$Alpha beta=$Beta"
+# fastchess SPRT: -sprt elo0=X elo1=Y alpha=A beta=B (each setting is its own argument)
 
-$flatArgs = @(
-    "-engine", "cmd=$NewEngine", "name=New",
-    "-engine", "cmd=$OldEngine", "name=Old",
-    "-each", "tc=$TimeControl", "proto=uci",
+$flatArgs = @("-engine", "cmd=$NewEngine", "name=New") + ($NewOptions | ForEach-Object { "option.$_" }) +
+    @("-engine", "cmd=$OldEngine", "name=Old") + ($OldOptions | ForEach-Object { "option.$_" }) +
+    @("-each", "tc=$TimeControl", "proto=uci")
+if ($Openings -ne "") {
+    $flatArgs += @("-openings", "file=$Openings", "format=epd", "order=random")
+}
+$flatArgs += @(
     "-rounds", [math]::Ceiling($MaxGames / 2).ToString(),
     "-repeat",
     "-recover",
-    "-sprt", $sprtArg,
+    "-sprt", "elo0=$Elo0", "elo1=$Elo1", "alpha=$Alpha", "beta=$Beta",
     "-pgnout", "file=$pgnFile",
-    "-concurrency", "1"
+    "-concurrency", $Concurrency.ToString()
 )
 
 Write-Host "Running fastchess SPRT..."

@@ -14,7 +14,7 @@ const SEARCH_LIMIT: Duration = Duration::from_secs(30);
 fn network_bytes(hidden: usize) -> Vec<u8> {
     let mut data = Vec::new();
     data.extend_from_slice(b"TACK");
-    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&2u32.to_le_bytes());
     data.extend_from_slice(&768u32.to_le_bytes());
     data.extend_from_slice(&(hidden as u32).to_le_bytes());
     for i in 0..hidden * 768 {
@@ -26,7 +26,7 @@ fn network_bytes(hidden: usize) -> Vec<u8> {
     for i in 0..hidden * 2 {
         data.extend_from_slice(&(((i * 5) % 17) as i16 - 8).to_le_bytes());
     }
-    data.extend_from_slice(&50i32.to_le_bytes());
+    data.extend_from_slice(&50i16.to_le_bytes());
     data
 }
 
@@ -113,4 +113,43 @@ fn a_truncated_or_wrongly_tagged_network_is_rejected() {
         );
         assert_ne!(bestmove(&lines), "bestmove 0000", "{name}");
     }
+}
+
+fn eval_line(extra: &str, position: &str) -> String {
+    let input = format!("{extra}position {position}\neval\nquit\n");
+    let lines = run_engine_within(SEARCH_LIMIT, input.as_bytes()).lines;
+    lines
+        .into_iter()
+        .find(|l| l.starts_with("info string eval cp "))
+        .expect("eval should print `info string eval cp <n>`")
+}
+
+fn eval_cp(extra: &str, position: &str) -> i32 {
+    eval_line(extra, position)
+        .rsplit(' ')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .expect("a number")
+}
+
+#[test]
+fn eval_reports_the_static_score_from_the_side_to_moves_point_of_view() {
+    // White is a queen up; the same position with Black to move is the mirror image.
+    let white_to_move = eval_cp("", "fen 4k3/8/8/8/8/8/8/3QK3 w - - 0 1");
+    let black_to_move = eval_cp("", "fen 4k3/8/8/8/8/8/8/3QK3 b - - 0 1");
+    assert!(white_to_move > 500, "{white_to_move}");
+    assert!(black_to_move < -500, "{black_to_move}");
+}
+
+#[test]
+fn eval_uses_the_loaded_network_instead_of_the_handcrafted_terms() {
+    let position = "startpos moves e2e4";
+    let handcrafted = eval_cp("", position);
+    let path = write_network("eval", &network_bytes(HIDDEN));
+    let with_network = eval_cp(
+        &format!("setoption name EvalFile value {}\n", path.to_str().unwrap()),
+        position,
+    );
+    std::fs::remove_file(&path).ok();
+    assert_ne!(handcrafted, with_network);
 }

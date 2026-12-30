@@ -1,0 +1,12 @@
+[package]
+name = "tacktixs-trainer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: not part of the engine workspace, so CI's `cargo ... --workspace` ignores it.
+[workspace]
+
+[dependencies]
+bullet = { git = "https://github.com/jw1912/bullet", rev = "70eebb8db94f873a35cfe9e6b617cece8a3ea2ec", package = "bullet_lib", features = ["cuda"] }

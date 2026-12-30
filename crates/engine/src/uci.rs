@@ -1,4 +1,4 @@
-﻿//! The UCI protocol: commands in, replies out.
+//! The UCI protocol: commands in, replies out.
 
 use crate::fen;
 use crate::movegen::legal_moves;
@@ -235,6 +235,13 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 let total = search::bench(bench_tt);
                 writeln!(out, "{total} nodes")?;
             }
+            Some("eval") => match &position {
+                Err(error) => writeln!(out, "info string eval unavailable: {error}")?,
+                Ok(pos) => {
+                    let cp = search::static_eval(pos, network.as_deref());
+                    writeln!(out, "info string eval cp {cp}")?;
+                }
+            },
             Some("quit") => {
                 let _ = stop_search(&mut running, &stop, &mut out)?;
                 return Ok(());

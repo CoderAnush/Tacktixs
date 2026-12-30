@@ -1,18 +1,24 @@
-﻿//! NNUE evaluation: 768Ã¢â€ â€™hiddenÃƒâ€”2Ã¢â€ â€™1 with quantised integer inference
+//! NNUE evaluation: (768 -> HIDDEN) x 2 -> 1 with quantised integer inference
 //! and incremental accumulator updates.
 //!
-//! Architecture: (768 inputs per perspective) Ã¢â€ â€™ L1[HIDDEN] Ãƒâ€” 2 Ã¢â€ â€™ concat Ã¢â€ â€™ L2[1]
+//! Architecture: one 768-input accumulator per side, SCReLU activation, the side to move's
+//! accumulator first, then one output neuron. This is the layout `bullet` trains and saves
+//! (see `tools/trainer`), so its quantised weights load without any transformation.
 //!
-//! Features: 768 = 6 piece types Ãƒâ€” 2 colours Ãƒâ€” 64 squares.
-//! Feature index = (colour * 6 + piece_type) * 64 + square.
-//! "Our" pieces use colour offset 0, "their" pieces use offset 6.
+//! Features: 768 = 2 colours x 6 piece types x 64 squares, from each side's own point of view.
+//! Feature index = (colour * 6 + piece_type) * 64 + square, where colour is 0 for the
+//! perspective's own pieces and 1 for the opponent's, and the board is flipped for Black.
 //!
-//! Quantisation:
-//! - Feature weights/biases: i16, scaled by QA (255)
-//! - Output weights: i16, scaled by QB (64)
-//! - Output bias: i32, scaled by QA*QB
-//! - Accumulators: i16 (incrementally updated)
-//! - CReLU activation: clamp to [0, QA]
+//! Quantisation (QA = 255, QB = 64, eval scale 400):
+//! - Feature weights and biases: i16, scaled by QA
+//! - Output weights: i16, scaled by QB
+//! - Output bias: i16, scaled by QA * QB
+//! - Accumulators: i16, updated incrementally
+//! - SCReLU activation: clamp to [0, QA], then square
+//!
+//! File: a 16-byte header (`TACK`, version, input size, hidden size, little-endian u32s), then
+//! feature weights (feature-major, `HIDDEN` values per feature), feature biases, output
+//! weights, output bias. No padding.
 
 use crate::position::Position;
 use crate::types::{Color, Move, PieceKind, Square, squares};
@@ -21,15 +27,23 @@ use std::path::Path;
 
 const QA: i32 = 255;
 const QB: i32 = 64;
+/// Maps the network output to centipawns.
+const SCALE: i64 = 400;
+/// Evaluations are clamped to this many centipawns, far below the mate scores (30000 minus
+/// the distance to mate) that search reserves, so a wild network can never look like a mate.
+const MAX_EVAL: i32 = 20_000;
 
 /// Network file magic bytes.
 const MAGIC: [u8; 4] = *b"TACK";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 /// Maximum hidden layer size we support.
 const MAX_HIDDEN: usize = 512;
 
 const INPUT_SIZE: usize = 768;
+
+/// Largest output-layer weight magnitude accepted. bullet clips them to 127 during training.
+const MAX_OUTPUT_WEIGHT: i32 = 128;
 
 /// Feature index for a piece on a square, from a given perspective.
 pub fn feature_index(
@@ -121,11 +135,11 @@ impl Network {
             + fw_count * 2  // feature weights (i16)
             + fb_count * 2  // feature biases (i16)
             + ow_count * 2  // output weights (i16)
-            + 4; // output bias (i32)
+            + 2; // output bias (i16)
 
-        if data.len() < expected_bytes {
+        if data.len() != expected_bytes {
             return Err(format!(
-                "file too short: {}, expected at least {expected_bytes}",
+                "file is {} bytes, expected exactly {expected_bytes} for hidden size {hidden_size}",
                 data.len()
             ));
         }
@@ -141,7 +155,26 @@ impl Network {
         let output_weights = read_i16_vec(&data[offset..], ow_count);
         offset += ow_count * 2;
 
-        let output_bias = i32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+        let output_bias = i32::from(i16::from_le_bytes([data[offset], data[offset + 1]]));
+
+        if let Some(w) = output_weights
+            .iter()
+            .find(|w| i32::from(**w).abs() > MAX_OUTPUT_WEIGHT)
+        {
+            return Err(format!(
+                "output weights too large: {w} exceeds +-{MAX_OUTPUT_WEIGHT}"
+            ));
+        }
+
+        // The inference loop sums squared activations (at most QA^2) times these weights in
+        // i32; this bound makes that overflow-free for any input.
+        let weight_mass: i64 = output_weights.iter().map(|&w| i64::from(w).abs()).sum();
+        if weight_mass * i64::from(QA * QA) > i64::from(i32::MAX) {
+            return Err(format!(
+                "output weights too large: absolute sum {weight_mass}, limit {}",
+                i64::from(i32::MAX) / i64::from(QA * QA)
+            ));
+        }
 
         Ok(Network {
             hidden_size,
@@ -309,25 +342,42 @@ impl NnueState {
         let us = &self.accumulators[us_idx];
         let them = &self.accumulators[them_idx];
 
+        // 32-bit is enough: `Network::from_bytes` rejects output weights whose absolute sum
+        // times QA^2 could pass `i32::MAX`, so no partial sum can overflow. Keeping the inner
+        // loop in i32 lets the compiler vectorise it.
         let mut sum: i32 = 0;
 
-        // CReLU on "us" accumulator, dotted with output_weights[0..hs]
-        for j in 0..hs {
-            let clamped = (us.values[j] as i32).clamp(0, QA);
-            sum += clamped * net.output_weights[j] as i32;
+        // SCReLU on the side to move's accumulator, with output_weights[0..hs].
+        for (&value, &weight) in us.values[..hs].iter().zip(&net.output_weights[..hs]) {
+            sum += screlu_term(value, weight);
         }
 
-        // CReLU on "them" accumulator, dotted with output_weights[hs..2*hs]
-        for j in 0..hs {
-            let clamped = (them.values[j] as i32).clamp(0, QA);
-            sum += clamped * net.output_weights[hs + j] as i32;
+        // SCReLU on the other side's accumulator, with output_weights[hs..2*hs].
+        for (&value, &weight) in them.values[..hs]
+            .iter()
+            .zip(&net.output_weights[hs..2 * hs])
+        {
+            sum += screlu_term(value, weight);
         }
 
-        sum += net.output_bias;
-
-        // Rescale: sum is in units of QA*QB, convert to centipawns
-        sum / (QA * QB / 400)
+        let mut sum = i64::from(sum);
+        // QA^2 * QB down to QA * QB, add the bias, then scale to centipawns.
+        sum /= i64::from(QA);
+        sum += i64::from(net.output_bias);
+        let centipawns = sum * SCALE / i64::from(QA * QB);
+        centipawns.clamp(-i64::from(MAX_EVAL), i64::from(MAX_EVAL)) as i32
     }
+}
+
+/// One output-layer term: the clamped activation squared, times the weight.
+///
+/// `clamped * weight` fits an i16 because the loader limits weights to `MAX_OUTPUT_WEIGHT`
+/// (255 * 128 = 32640), and a 16-bit multiply followed by a widening multiply is the shape
+/// that compiles to `pmullw` + `pmaddwd` on baseline x86-64 (SSE2 has no 32-bit lane multiply).
+#[inline(always)]
+fn screlu_term(value: i16, weight: i16) -> i32 {
+    let clamped = value.clamp(0, QA as i16);
+    i32::from(clamped.wrapping_mul(weight)) * i32::from(clamped)
 }
 
 /// Floating-point reference inference for verification.
@@ -365,16 +415,16 @@ pub fn evaluate_float(
     let mut sum = 0.0f64;
     for j in 0..hs {
         let clamped = us_acc[j].clamp(0.0, 1.0);
-        sum += clamped * (net.output_weights[j] as f64 / QB as f64);
+        sum += clamped * clamped * (net.output_weights[j] as f64 / QB as f64);
     }
     for j in 0..hs {
         let clamped = them_acc[j].clamp(0.0, 1.0);
-        sum += clamped * (net.output_weights[hs + j] as f64 / QB as f64);
+        sum += clamped * clamped * (net.output_weights[hs + j] as f64 / QB as f64);
     }
     sum += net.output_bias as f64 / (QA * QB) as f64;
 
     // Convert to centipawns (the float model works in score units, multiply by 400)
-    sum * 400.0
+    sum * SCALE as f64
 }
 
 /// Create a small test network with deterministic weights for unit testing.
@@ -405,7 +455,7 @@ pub fn make_test_network(hidden_size: usize) -> Vec<u8> {
     }
 
     // Output bias
-    let ob: i32 = 100;
+    let ob: i16 = 100;
     data.extend_from_slice(&ob.to_le_bytes());
 
     data
@@ -481,6 +531,79 @@ mod tests {
             diff < 10.0,
             "int={int_score}, float={float_score:.2}, diff={diff:.2} exceeds tolerance"
         );
+    }
+
+    /// A hand-built network whose every accumulator saturates and whose output weights are at
+    /// the extreme of i16, so the unclamped score would be in the millions of centipawns.
+    /// 128 hidden units of weight +-128: the largest output layer the loader accepts.
+    const EXTREME_HIDDEN: usize = 128;
+
+    fn extreme_network(output_weight: i16, output_bias: i16) -> Network {
+        let hidden = EXTREME_HIDDEN;
+        let mut data = Vec::new();
+        data.extend_from_slice(&MAGIC);
+        data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
+        data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        for _ in 0..hidden * INPUT_SIZE {
+            data.extend_from_slice(&255i16.to_le_bytes());
+        }
+        for _ in 0..hidden {
+            data.extend_from_slice(&0i16.to_le_bytes());
+        }
+        for _ in 0..hidden * 2 {
+            data.extend_from_slice(&output_weight.to_le_bytes());
+        }
+        data.extend_from_slice(&output_bias.to_le_bytes());
+        Network::from_bytes(&data).unwrap()
+    }
+
+    #[test]
+    fn evaluation_is_clamped_well_below_the_mate_scores() {
+        let pieces = [
+            (Color::White, PieceKind::King, Square::new(4, 0)),
+            (Color::Black, PieceKind::King, Square::new(4, 7)),
+        ];
+        for (weight, bias, sign) in [(128, i16::MAX, 1), (-128, i16::MIN, -1)] {
+            let net = extreme_network(weight, bias);
+            let mut state = NnueState::new(EXTREME_HIDDEN);
+            state.refresh(&net, &pieces);
+            assert_eq!(state.evaluate(&net, Color::White), sign * MAX_EVAL);
+        }
+    }
+
+    #[test]
+    fn output_weights_that_could_overflow_the_inference_sums_are_rejected() {
+        let hidden = 4usize;
+        let mut data = Vec::new();
+        data.extend_from_slice(&MAGIC);
+        data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
+        data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        data.resize(data.len() + (hidden * INPUT_SIZE + hidden) * 2, 0);
+        for _ in 0..hidden * 2 {
+            data.extend_from_slice(&200i16.to_le_bytes());
+        }
+        data.extend_from_slice(&0i16.to_le_bytes());
+        let error = Network::from_bytes(&data).err().expect("must be rejected");
+        assert!(error.contains("output weights too large"), "{error}");
+    }
+
+    #[test]
+    fn output_weights_whose_total_could_overflow_the_sums_are_rejected() {
+        let hidden = 256usize; // 512 weights of 128 pass the per-weight limit but not the total
+        let mut data = Vec::new();
+        data.extend_from_slice(&MAGIC);
+        data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
+        data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        data.resize(data.len() + (hidden * INPUT_SIZE + hidden) * 2, 0);
+        for _ in 0..hidden * 2 {
+            data.extend_from_slice(&128i16.to_le_bytes());
+        }
+        data.extend_from_slice(&0i16.to_le_bytes());
+        let error = Network::from_bytes(&data).err().expect("must be rejected");
+        assert!(error.contains("output weights too large"), "{error}");
     }
 
     #[test]

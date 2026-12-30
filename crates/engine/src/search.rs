@@ -182,6 +182,19 @@ impl SearchState<'_> {
     }
 }
 
+/// The static evaluation of `position` for the side to move, as search would see it at a leaf:
+/// the network when one is given, otherwise the handcrafted terms.
+pub fn static_eval(position: &Position, net: Option<&Network>) -> i32 {
+    match net {
+        Some(net) => {
+            let mut accumulators = NnueState::new(net.hidden_size());
+            accumulators.refresh(net, &collect_pieces(position));
+            accumulators.evaluate(net, position.side_to_move())
+        }
+        None => eval::evaluate(position),
+    }
+}
+
 fn new_search_state<'a>(
     position: &'a mut Position,
     tt: &'a TranspositionTable,
