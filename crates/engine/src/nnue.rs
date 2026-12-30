@@ -1,0 +1,553 @@
+﻿//! NNUE evaluation: 768Ã¢â€ â€™hiddenÃƒâ€”2Ã¢â€ â€™1 with quantised integer inference
+//! and incremental accumulator updates.
+//!
+//! Architecture: (768 inputs per perspective) Ã¢â€ â€™ L1[HIDDEN] Ãƒâ€” 2 Ã¢â€ â€™ concat Ã¢â€ â€™ L2[1]
+//!
+//! Features: 768 = 6 piece types Ãƒâ€” 2 colours Ãƒâ€” 64 squares.
+//! Feature index = (colour * 6 + piece_type) * 64 + square.
+//! "Our" pieces use colour offset 0, "their" pieces use offset 6.
+//!
+//! Quantisation:
+//! - Feature weights/biases: i16, scaled by QA (255)
+//! - Output weights: i16, scaled by QB (64)
+//! - Output bias: i32, scaled by QA*QB
+//! - Accumulators: i16 (incrementally updated)
+//! - CReLU activation: clamp to [0, QA]
+
+use crate::position::Position;
+use crate::types::{Color, Move, PieceKind, Square, squares};
+use std::fs;
+use std::path::Path;
+
+const QA: i32 = 255;
+const QB: i32 = 64;
+
+/// Network file magic bytes.
+const MAGIC: [u8; 4] = *b"TACK";
+const FORMAT_VERSION: u32 = 1;
+
+/// Maximum hidden layer size we support.
+const MAX_HIDDEN: usize = 512;
+
+const INPUT_SIZE: usize = 768;
+
+/// Feature index for a piece on a square, from a given perspective.
+pub fn feature_index(
+    perspective: Color,
+    piece_color: Color,
+    piece_kind: PieceKind,
+    sq: Square,
+) -> usize {
+    let rel_color = if piece_color == perspective { 0 } else { 1 };
+    let sq_idx = match perspective {
+        Color::White => sq.index(),
+        Color::Black => sq.index() ^ 56,
+    };
+    (rel_color * 6 + piece_kind as usize) * 64 + sq_idx
+}
+
+/// Every piece on the board, as the input to a full accumulator refresh.
+pub fn collect_pieces(position: &Position) -> Vec<(Color, PieceKind, Square)> {
+    const KINDS: [PieceKind; 6] = [
+        PieceKind::Pawn,
+        PieceKind::Knight,
+        PieceKind::Bishop,
+        PieceKind::Rook,
+        PieceKind::Queen,
+        PieceKind::King,
+    ];
+    let mut out = Vec::with_capacity(32);
+    for color in [Color::White, Color::Black] {
+        for kind in KINDS {
+            for sq in squares(position.pieces(color, kind)) {
+                out.push((color, kind, sq));
+            }
+        }
+    }
+    out
+}
+
+/// A loaded NNUE network with quantised weights.
+pub struct Network {
+    hidden_size: usize,
+    feature_weights: Vec<i16>, // [hidden_size][INPUT_SIZE], row-major
+    feature_biases: Vec<i16>,  // [hidden_size]
+    output_weights: Vec<i16>,  // [hidden_size * 2] (us concat them)
+    output_bias: i32,
+}
+
+impl Network {
+    /// Load a network from a file. Returns an error message on failure.
+    pub fn load(path: &Path) -> Result<Network, String> {
+        let data = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Self::from_bytes(&data)
+    }
+
+    /// Parse a network from raw bytes.
+    pub fn from_bytes(data: &[u8]) -> Result<Network, String> {
+        if data.len() < 16 {
+            return Err("file too short for header".into());
+        }
+        if data[0..4] != MAGIC {
+            return Err(format!(
+                "bad magic: expected {:?}, got {:?}",
+                MAGIC,
+                &data[0..4]
+            ));
+        }
+        let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        if version != FORMAT_VERSION {
+            return Err(format!(
+                "unsupported version {version}, expected {FORMAT_VERSION}"
+            ));
+        }
+        let input_size = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+        let hidden_size = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+
+        if input_size != INPUT_SIZE {
+            return Err(format!("input size {input_size} != {INPUT_SIZE}"));
+        }
+        if hidden_size == 0 || hidden_size > MAX_HIDDEN {
+            return Err(format!(
+                "hidden size {hidden_size} out of range 1..{MAX_HIDDEN}"
+            ));
+        }
+
+        let fw_count = hidden_size * INPUT_SIZE;
+        let fb_count = hidden_size;
+        let ow_count = hidden_size * 2;
+
+        let expected_bytes = 16
+            + fw_count * 2  // feature weights (i16)
+            + fb_count * 2  // feature biases (i16)
+            + ow_count * 2  // output weights (i16)
+            + 4; // output bias (i32)
+
+        if data.len() < expected_bytes {
+            return Err(format!(
+                "file too short: {}, expected at least {expected_bytes}",
+                data.len()
+            ));
+        }
+
+        let mut offset = 16;
+
+        let feature_weights = read_i16_vec(&data[offset..], fw_count);
+        offset += fw_count * 2;
+
+        let feature_biases = read_i16_vec(&data[offset..], fb_count);
+        offset += fb_count * 2;
+
+        let output_weights = read_i16_vec(&data[offset..], ow_count);
+        offset += ow_count * 2;
+
+        let output_bias = i32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+
+        Ok(Network {
+            hidden_size,
+            feature_weights,
+            feature_biases,
+            output_weights,
+            output_bias,
+        })
+    }
+
+    pub fn hidden_size(&self) -> usize {
+        self.hidden_size
+    }
+}
+
+fn read_i16_vec(data: &[u8], count: usize) -> Vec<i16> {
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let lo = data[i * 2] as u16;
+        let hi = data[i * 2 + 1] as u16;
+        out.push((lo | hi << 8) as i16);
+    }
+    out
+}
+
+/// Per-perspective accumulator, one per side.
+#[derive(Clone)]
+pub struct Accumulator {
+    values: Vec<i16>,
+}
+
+impl Accumulator {
+    fn new(hidden_size: usize) -> Accumulator {
+        Accumulator {
+            values: vec![0; hidden_size],
+        }
+    }
+}
+
+/// NNUE state tracked alongside a Position.
+#[derive(Clone)]
+pub struct NnueState {
+    pub accumulators: [Accumulator; 2], // [White, Black]
+    hidden_size: usize,
+}
+
+impl NnueState {
+    pub fn new(hidden_size: usize) -> NnueState {
+        NnueState {
+            accumulators: [Accumulator::new(hidden_size), Accumulator::new(hidden_size)],
+            hidden_size,
+        }
+    }
+
+    /// Reset both accumulators to biases and add all pieces.
+    pub fn refresh(&mut self, net: &Network, pieces: &[(Color, PieceKind, Square)]) {
+        let hs = self.hidden_size;
+
+        for (side, acc) in self.accumulators.iter_mut().enumerate() {
+            let perspective = if side == 0 {
+                Color::White
+            } else {
+                Color::Black
+            };
+            acc.values[..hs].copy_from_slice(&net.feature_biases[..hs]);
+
+            for &(pc, pk, sq) in pieces {
+                let fi = feature_index(perspective, pc, pk, sq);
+                let base = fi * hs;
+                for j in 0..hs {
+                    acc.values[j] += net.feature_weights[base + j];
+                }
+            }
+        }
+    }
+
+    /// Incrementally add a feature (piece placed on a square).
+    pub fn add_feature(
+        &mut self,
+        net: &Network,
+        piece_color: Color,
+        piece_kind: PieceKind,
+        sq: Square,
+    ) {
+        let hs = self.hidden_size;
+        for (side, acc) in self.accumulators.iter_mut().enumerate() {
+            let perspective = if side == 0 {
+                Color::White
+            } else {
+                Color::Black
+            };
+            let fi = feature_index(perspective, piece_color, piece_kind, sq);
+            let base = fi * hs;
+            for j in 0..hs {
+                acc.values[j] += net.feature_weights[base + j];
+            }
+        }
+    }
+
+    /// Incrementally remove a feature (piece removed from a square).
+    pub fn remove_feature(
+        &mut self,
+        net: &Network,
+        piece_color: Color,
+        piece_kind: PieceKind,
+        sq: Square,
+    ) {
+        let hs = self.hidden_size;
+        for (side, acc) in self.accumulators.iter_mut().enumerate() {
+            let perspective = if side == 0 {
+                Color::White
+            } else {
+                Color::Black
+            };
+            let fi = feature_index(perspective, piece_color, piece_kind, sq);
+            let base = fi * hs;
+            for j in 0..hs {
+                acc.values[j] -= net.feature_weights[base + j];
+            }
+        }
+    }
+
+    /// Update the accumulators for `m`, which is about to be made on `before`.
+    pub fn apply_move(&mut self, net: &Network, before: &Position, m: Move) {
+        let (from, to) = (m.from(), m.to());
+        let Some(piece) = before.piece_on(from) else {
+            return;
+        };
+        self.remove_feature(net, piece.color, piece.kind, from);
+
+        let captured_at = if piece.kind == PieceKind::Pawn
+            && before.piece_on(to).is_none()
+            && before.en_passant() == Some(to)
+        {
+            Square::new(to.file(), from.rank())
+        } else {
+            to
+        };
+        if let Some(victim) = before.piece_on(captured_at) {
+            self.remove_feature(net, victim.color, victim.kind, captured_at);
+        }
+
+        let arriving = m.promotion().unwrap_or(piece.kind);
+        self.add_feature(net, piece.color, arriving, to);
+
+        if piece.kind == PieceKind::King && from.file().abs_diff(to.file()) == 2 {
+            let (rook_from, rook_to) = if to.file() > from.file() {
+                (Square::new(7, from.rank()), Square::new(5, from.rank()))
+            } else {
+                (Square::new(0, from.rank()), Square::new(3, from.rank()))
+            };
+            self.remove_feature(net, piece.color, PieceKind::Rook, rook_from);
+            self.add_feature(net, piece.color, PieceKind::Rook, rook_to);
+        }
+    }
+
+    /// Evaluate the current accumulator state.  Returns centipawns, side-to-move relative.
+    pub fn evaluate(&self, net: &Network, side_to_move: Color) -> i32 {
+        let hs = self.hidden_size;
+        let (us_idx, them_idx) = match side_to_move {
+            Color::White => (0usize, 1usize),
+            Color::Black => (1usize, 0usize),
+        };
+
+        let us = &self.accumulators[us_idx];
+        let them = &self.accumulators[them_idx];
+
+        let mut sum: i32 = 0;
+
+        // CReLU on "us" accumulator, dotted with output_weights[0..hs]
+        for j in 0..hs {
+            let clamped = (us.values[j] as i32).clamp(0, QA);
+            sum += clamped * net.output_weights[j] as i32;
+        }
+
+        // CReLU on "them" accumulator, dotted with output_weights[hs..2*hs]
+        for j in 0..hs {
+            let clamped = (them.values[j] as i32).clamp(0, QA);
+            sum += clamped * net.output_weights[hs + j] as i32;
+        }
+
+        sum += net.output_bias;
+
+        // Rescale: sum is in units of QA*QB, convert to centipawns
+        sum / (QA * QB / 400)
+    }
+}
+
+/// Floating-point reference inference for verification.
+#[cfg(test)]
+pub fn evaluate_float(
+    net: &Network,
+    pieces: &[(Color, PieceKind, Square)],
+    side_to_move: Color,
+) -> f64 {
+    let hs = net.hidden_size;
+
+    // Dequantise weights
+    let mut white_acc = vec![0.0f64; hs];
+    let mut black_acc = vec![0.0f64; hs];
+
+    for j in 0..hs {
+        white_acc[j] = net.feature_biases[j] as f64 / QA as f64;
+        black_acc[j] = net.feature_biases[j] as f64 / QA as f64;
+    }
+
+    for &(pc, pk, sq) in pieces {
+        let wi = feature_index(Color::White, pc, pk, sq);
+        let bi = feature_index(Color::Black, pc, pk, sq);
+        for j in 0..hs {
+            white_acc[j] += net.feature_weights[wi * hs + j] as f64 / QA as f64;
+            black_acc[j] += net.feature_weights[bi * hs + j] as f64 / QA as f64;
+        }
+    }
+
+    let (us_acc, them_acc) = match side_to_move {
+        Color::White => (&white_acc, &black_acc),
+        Color::Black => (&black_acc, &white_acc),
+    };
+
+    let mut sum = 0.0f64;
+    for j in 0..hs {
+        let clamped = us_acc[j].clamp(0.0, 1.0);
+        sum += clamped * (net.output_weights[j] as f64 / QB as f64);
+    }
+    for j in 0..hs {
+        let clamped = them_acc[j].clamp(0.0, 1.0);
+        sum += clamped * (net.output_weights[hs + j] as f64 / QB as f64);
+    }
+    sum += net.output_bias as f64 / (QA * QB) as f64;
+
+    // Convert to centipawns (the float model works in score units, multiply by 400)
+    sum * 400.0
+}
+
+/// Create a small test network with deterministic weights for unit testing.
+#[cfg(test)]
+pub fn make_test_network(hidden_size: usize) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&MAGIC);
+    data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
+    data.extend_from_slice(&(hidden_size as u32).to_le_bytes());
+
+    // Feature weights: small deterministic values
+    for i in 0..(hidden_size * INPUT_SIZE) {
+        let w: i16 = ((i as i32 % 51) - 25) as i16; // range [-25, 25]
+        data.extend_from_slice(&w.to_le_bytes());
+    }
+
+    // Feature biases: small values
+    for i in 0..hidden_size {
+        let b: i16 = (i as i16 % 10) - 5;
+        data.extend_from_slice(&b.to_le_bytes());
+    }
+
+    // Output weights: small deterministic values
+    for i in 0..(hidden_size * 2) {
+        let w: i16 = ((i as i32 % 21) - 10) as i16;
+        data.extend_from_slice(&w.to_le_bytes());
+    }
+
+    // Output bias
+    let ob: i32 = 100;
+    data.extend_from_slice(&ob.to_le_bytes());
+
+    data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_network_load_roundtrip() {
+        let data = make_test_network(32);
+        let net = Network::from_bytes(&data).unwrap();
+        assert_eq!(net.hidden_size, 32);
+        assert_eq!(net.feature_weights.len(), 32 * 768);
+        assert_eq!(net.feature_biases.len(), 32);
+        assert_eq!(net.output_weights.len(), 64);
+    }
+
+    #[test]
+    fn test_bad_magic() {
+        let mut data = make_test_network(32);
+        data[0] = b'X';
+        assert!(Network::from_bytes(&data).is_err());
+    }
+
+    #[test]
+    fn test_feature_index_white_perspective() {
+        // White pawn on e2 (square index 12)
+        let idx = feature_index(
+            Color::White,
+            Color::White,
+            PieceKind::Pawn,
+            Square::new(4, 1),
+        );
+        assert_eq!(idx, 12); // rel_color=0, piece=Pawn(0), sq=12
+    }
+
+    #[test]
+    fn test_feature_index_black_perspective_mirrors() {
+        // White pawn on e2 from Black's perspective
+        let idx = feature_index(
+            Color::Black,
+            Color::White,
+            PieceKind::Pawn,
+            Square::new(4, 1),
+        );
+        // rel_color=1 (enemy from black's view), sq = 12 ^ 56 = 52
+        assert_eq!(idx, 6 * 64 + 52);
+    }
+
+    #[test]
+    fn test_int_vs_float_reference() {
+        let data = make_test_network(32);
+        let net = Network::from_bytes(&data).unwrap();
+
+        let pieces = vec![
+            (Color::White, PieceKind::King, Square::new(4, 0)),
+            (Color::Black, PieceKind::King, Square::new(4, 7)),
+            (Color::White, PieceKind::Pawn, Square::new(4, 1)),
+            (Color::Black, PieceKind::Pawn, Square::new(4, 6)),
+            (Color::White, PieceKind::Rook, Square::new(0, 0)),
+            (Color::Black, PieceKind::Queen, Square::new(3, 7)),
+        ];
+
+        let mut state = NnueState::new(32);
+        state.refresh(&net, &pieces);
+        let int_score = state.evaluate(&net, Color::White);
+        let float_score = evaluate_float(&net, &pieces, Color::White);
+
+        let diff = (int_score as f64 - float_score).abs();
+        assert!(
+            diff < 10.0,
+            "int={int_score}, float={float_score:.2}, diff={diff:.2} exceeds tolerance"
+        );
+    }
+
+    #[test]
+    fn test_incremental_matches_refresh() {
+        let data = make_test_network(32);
+        let net = Network::from_bytes(&data).unwrap();
+
+        let initial_pieces = vec![
+            (Color::White, PieceKind::King, Square::new(4, 0)),
+            (Color::Black, PieceKind::King, Square::new(4, 7)),
+            (Color::White, PieceKind::Pawn, Square::new(4, 1)),
+        ];
+
+        // Full refresh
+        let mut state_refresh = NnueState::new(32);
+        let all_pieces = vec![
+            (Color::White, PieceKind::King, Square::new(4, 0)),
+            (Color::Black, PieceKind::King, Square::new(4, 7)),
+            (Color::White, PieceKind::Pawn, Square::new(4, 3)), // pawn moved to e4
+        ];
+        state_refresh.refresh(&net, &all_pieces);
+
+        // Incremental: start from initial, remove pawn e2, add pawn e4
+        let mut state_inc = NnueState::new(32);
+        state_inc.refresh(&net, &initial_pieces);
+        state_inc.remove_feature(&net, Color::White, PieceKind::Pawn, Square::new(4, 1));
+        state_inc.add_feature(&net, Color::White, PieceKind::Pawn, Square::new(4, 3));
+
+        let score_refresh = state_refresh.evaluate(&net, Color::White);
+        let score_inc = state_inc.evaluate(&net, Color::White);
+
+        assert_eq!(
+            score_refresh, score_inc,
+            "incremental must match full refresh"
+        );
+    }
+
+    #[test]
+    fn apply_move_matches_refresh_over_two_plies() {
+        use crate::movegen::legal_moves;
+        crate::magic::init();
+        let net = Network::from_bytes(&make_test_network(16)).unwrap();
+        // Covers castling, en passant, promotion and plain captures.
+        let fens = [
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        ];
+        for fen in fens {
+            let mut pos: Position = fen.parse().unwrap();
+            let mut base = NnueState::new(16);
+            base.refresh(&net, &collect_pieces(&pos));
+            for &m in legal_moves(&pos).iter() {
+                let mut inc = base.clone();
+                inc.apply_move(&net, &pos, m);
+                let undo = pos.make(m);
+                let mut full = NnueState::new(16);
+                full.refresh(&net, &collect_pieces(&pos));
+                for side in [Color::White, Color::Black] {
+                    assert_eq!(
+                        inc.evaluate(&net, side),
+                        full.evaluate(&net, side),
+                        "{fen} after {m}"
+                    );
+                }
+                pos.unmake(m, undo);
+            }
+        }
+    }
+}

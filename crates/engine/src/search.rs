@@ -3,6 +3,7 @@
 
 use crate::eval::{self, MATE_SCORE, MATE_THRESHOLD};
 use crate::movegen::legal_moves;
+use crate::nnue::{Network, NnueState, collect_pieces};
 use crate::position::Position;
 use crate::tt::{Bound, TranspositionTable};
 use crate::types::{Bitboard, Color, Move, PieceKind, Square, first_square};
@@ -79,6 +80,8 @@ fn color_index(c: Color) -> usize {
 struct SearchState<'a> {
     position: &'a mut Position,
     tt: &'a mut TranspositionTable,
+    net: Option<&'a Network>,
+    nnue: Vec<NnueState>,
     stop: Arc<AtomicBool>,
     nodes: u64,
     start: Instant,
@@ -153,17 +156,54 @@ impl SearchState<'_> {
     }
 }
 
+impl SearchState<'_> {
+    /// Static evaluation: the network when one is loaded, else the handcrafted terms.
+    fn evaluate(&self) -> i32 {
+        match (self.net, self.nnue.last()) {
+            (Some(net), Some(acc)) => acc.evaluate(net, self.position.side_to_move()),
+            _ => eval::evaluate(self.position),
+        }
+    }
+
+    /// Derive the child accumulator for `m`. Call before `position.make(m)`.
+    fn push_nnue(&mut self, m: Move) {
+        if let (Some(net), Some(parent)) = (self.net, self.nnue.last()) {
+            let mut child = parent.clone();
+            child.apply_move(net, self.position, m);
+            self.nnue.push(child);
+        }
+    }
+
+    /// Drop the child accumulator. Call after `position.unmake`.
+    fn pop_nnue(&mut self) {
+        if self.net.is_some() {
+            self.nnue.pop();
+        }
+    }
+}
+
 fn new_search_state<'a>(
     position: &'a mut Position,
     tt: &'a mut TranspositionTable,
+    net: Option<&'a Network>,
     stop: Arc<AtomicBool>,
     start: Instant,
     time_limit: Option<Duration>,
     node_limit: Option<u64>,
 ) -> SearchState<'a> {
+    let nnue = match net {
+        Some(n) => {
+            let mut root = NnueState::new(n.hidden_size());
+            root.refresh(n, &collect_pieces(position));
+            vec![root]
+        }
+        None => Vec::new(),
+    };
     SearchState {
         position,
         tt,
+        net,
+        nnue,
         stop,
         nodes: 0,
         start,
@@ -191,6 +231,7 @@ pub fn search(
     tt: &mut TranspositionTable,
     info_fn: &InfoCallback,
     multi_pv: usize,
+    net: Option<&Network>,
 ) -> SearchResult {
     let moves = legal_moves(position);
     if moves.is_empty() {
@@ -210,7 +251,7 @@ pub fn search(
 
     tt.new_search();
 
-    let mut state = new_search_state(position, tt, stop, start, time_limit, limits.nodes);
+    let mut state = new_search_state(position, tt, net, stop, start, time_limit, limits.nodes);
 
     let mut best_move = moves[0];
     let mut prev_scores = vec![0i32; num_pvs];
@@ -458,6 +499,7 @@ fn alpha_beta(
         let is_promo = m.promotion().is_some();
 
         state.hash_history.push(hash);
+        state.push_nnue(m);
         let undo = state.position.make(m);
 
         // LMR: reduce depth for late quiet moves
@@ -497,6 +539,7 @@ fn alpha_beta(
         };
 
         state.position.unmake(m, undo);
+        state.pop_nnue();
         state.hash_history.pop();
 
         if state.aborted {
@@ -549,12 +592,12 @@ fn quiescence(state: &mut SearchState, mut alpha: i32, beta: i32, ply: i32) -> i
     }
 
     if ply >= MAX_DEPTH - 1 {
-        return eval::evaluate(state.position);
+        return state.evaluate();
     }
 
     state.nodes += 1;
 
-    let stand_pat = eval::evaluate(state.position);
+    let stand_pat = state.evaluate();
     if stand_pat >= beta {
         return beta;
     }
@@ -590,9 +633,11 @@ fn quiescence(state: &mut SearchState, mut alpha: i32, beta: i32, ply: i32) -> i
     captures.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     for (m, _) in &captures {
+        state.push_nnue(*m);
         let undo = state.position.make(*m);
         let score = -quiescence(state, -beta, -alpha, ply + 1);
         state.position.unmake(*m, undo);
+        state.pop_nnue();
 
         if state.aborted {
             return 0;
@@ -857,7 +902,15 @@ pub fn bench(tt: &mut TranspositionTable) -> u64 {
 
         let start = Instant::now();
 
-        let mut state = new_search_state(&mut position, tt, Arc::clone(&stop), start, None, None);
+        let mut state = new_search_state(
+            &mut position,
+            tt,
+            None,
+            Arc::clone(&stop),
+            start,
+            None,
+            None,
+        );
 
         let max_depth = BENCH_DEPTH as i32;
         for depth in 1..=max_depth {
