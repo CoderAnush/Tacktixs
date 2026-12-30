@@ -12,7 +12,7 @@ the opponent model ([Games ETL](#games-etl)).
 | **Mirror** | <https://huggingface.co/datasets/Lichess/chess-position-evaluations> |
 | **File** | `lichess_db_eval.jsonl.zst` |
 | **Licence** | **CC0 1.0 Universal (Public Domain Dedication)** |
-| **Licence verified** | 2026-12-30, from HuggingFace dataset card (`cc0-1.0`) and database.lichess.org |
+| **Licence verified** | 2026-12-30, from the HuggingFace dataset card only (`license: cc0-1.0`). The official page database.lichess.org was unreachable that day, so it was **not** read |
 | **Position count** | **416,442,401 unique positions** (de-normalised to 1,003,347,246 rows with multiple evaluations per position on HuggingFace) |
 | **Last updated** | October 7, 2026 (HuggingFace mirror) |
 
@@ -94,8 +94,9 @@ depth filter) and verify format, field counts, and score/WDL values.
 
 The Lichess evaluated-positions dataset is released under the
 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
-licence (public domain dedication). This was verified on 2026-12-30 from
-both the official Lichess database page and the HuggingFace dataset card.
+licence (public domain dedication) according to the HuggingFace dataset card (license: cc0-1.0),
+read on 2026-12-30. The official Lichess database page could not be reached that day (see
+[Not yet verified](#not-yet-verified)), so the statement on the official page has not been read.
 
 Under CC0, the data may be used for any purpose without attribution,
 though Lichess requests voluntary credit as a courtesy.
@@ -138,24 +139,51 @@ space-separated, annotations stripped), `clocks` (the mover's remaining seconds 
 (`tacktixs-v1`), so it depends only on the game: a game cannot be in two splits, the referee
 split is never seen in training, and re-running or adding months never moves an existing game.
 
-### Throughput
+### Where the games come from
 
-Measured on a **synthetic** 50,000-game fixture file (82 MB of PGN), single thread, this machine:
-**about 4,900 games per second** (10.2 s; 37,496 kept). Real dumps are not measured yet (see
-below). At that rate a month of roughly 90 million games takes about five hours, so use
-`--max-games` or older, smaller months while developing.
+The Lichess hosts (`database.lichess.org`, `lichess.org`) reset every connection from this
+machine on 2026-12-30 (curl, and the web-fetch tool from a second network: `ECONNRESET`), so the
+monthly `.pgn.zst` dumps could not be downloaded. The games come from the Hugging Face mirror
+instead, <https://huggingface.co/datasets/Lichess/standard-chess-games>, whose dataset card states
+`license: cc0-1.0` and says it is updated monthly from the official dumps. `fetch_hf_games.py`
+reads it by byte range (about 1,600 games per second, one request per 1,000-game row group, only
+the eight columns the ETL uses) into `gm_<month>f<file>_<row group>.parquet`, and
+`lichess_games_etl.py` accepts that folder as its input:
+
+```
+python fetch_hf_games.py C:\data\tacktixs\data\hf-games\2023-06 --year 2023 --month 6 --file 100 --files-in-month 405
+python lichess_games_etl.py C:\data\tacktixs\data\hf-games\2023-06 C:\data\tacktixs\data\games\2023-06
+python test_fetch_hf_games.py
+```
+
+### Measured on real games (2023-06, 2026-12-30)
+
+A **sample** of the month, not all of it: four of its 405 files (numbers 0, 100, 200, 300, spread
+across the month), 954,488 games, 407 MB of fetched parquet.
+
+| | |
+|---|---|
+| Games seen / kept | 954,488 / 336,967 (35%) |
+| Rejected | same band required 400,843; speed (bullet and faster) 207,594; band out of range 4,624; too short 3,495; no time control 540; termination 425 |
+| Splits | train 286,620; val 16,776; test 16,708; referee 16,863; no game id appears twice and no file sits under the wrong band or split (checked on the written shards) |
+| Rating bands | 800 to 2,700; the most games sit in the 1,500 to 1,800 bands (about 35,000 each); above 2,400 there are under 1,100 games per band in total, and 2,700 has 21 |
+| Clocks | all kept games carry clock times (the dump has them since April 2017) |
+| ETL throughput | 7,494 games per second on one thread, 3.3 MB of fetched parquet per second; the 76 MB of shards are zstd parquet |
+
+For comparison, the synthetic fixture file in the earlier measurement ran at about 4,900 games per
+second; that figure said little about real data and is replaced by this one.
+
+**Consequence for the opponent model (ticket #20):** the same-band rule drops 42% of the games,
+exactly those where the two players differ by 100 Elo or more. The opponent model is conditioned
+on both players' ratings, so the rating-gap games carry the signal it needs most. Ticket #20 should
+decide whether to relax this rule (the rows already hold both ratings; only the band label and the
+filter would change).
 
 ### Not yet verified
 
-The Lichess hosts (`database.lichess.org`, `lichess.org`) reset every connection from the
-development machine on 2026-12-30 (curl and the fetch tool, three attempts each), while other
-hosts worked. So these ticket items are **open**, not done:
-
-- the licence statement and the monthly sizes have not been read from the official page. The
-  Lichess database is widely described as CC0, but that has **not** been confirmed by this
-  project. Confirm it before any data is committed or redistributed;
-- no real month has been downloaded or processed, so there are no real per-band row counts or
-  real-data throughput.
-
-Rerun the commands above on a reachable network and replace this section with the measured
-figures.
+- The licence statement and monthly sizes on the **official** page, database.lichess.org, have not
+  been read (the host was unreachable). The CC0 licence comes from the Hugging Face dataset card
+  only. Confirm it against the official page before any Lichess-derived data or model is published.
+- The mirror is described as a copy of the official dumps; that was not checked against a dump.
+- Only a sample of one month has been processed, so band counts for the sparse bands above 2,400
+  are small. More files, or more months, can be fetched with the same commands.

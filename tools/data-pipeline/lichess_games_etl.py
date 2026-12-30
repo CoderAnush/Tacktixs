@@ -1,7 +1,8 @@
 """Turn Lichess monthly game dumps into rating-banded parquet shards.
 
 Input : lichess_db_standard_rated_YYYY-MM.pgn.zst (or a plain .pgn), from
-        https://database.lichess.org/ (see README.md for what is and is not verified)
+        https://database.lichess.org/, or a folder of gm_*.parquet files written by
+        fetch_hf_games.py (see README.md for what is and is not verified)
 Output: <out>/band=<elo>/split=<split>/part-NNNNN.parquet and <out>/stats.json
 
 One row per game. A game is kept only when both players fall in the same rating band, the
@@ -20,6 +21,7 @@ Requires: Python 3.10+, zstandard, pyarrow.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import io
 import json
@@ -29,7 +31,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Callable, Iterable, Iterator
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -249,13 +251,41 @@ def open_text(path: Path):
     return io.TextIOWrapper(stream, encoding="utf-8", errors="replace"), raw.tell
 
 
+MIRROR_TAGS = ("Site", "Result", "WhiteElo", "BlackElo", "Termination", "TimeControl")
+
+
+def parquet_games(folder: Path) -> tuple[Iterator[tuple[dict[str, str], str]], Callable[[], int]]:
+    """(tags, movetext) for each game in a folder of `fetch_hf_games.py` files, and bytes read.
+
+    The Hugging Face mirror holds standard games only, so there is no Variant tag. A missing
+    rating is a null, which becomes an absent tag and is rejected as `missing_rating`.
+    """
+    files = sorted(folder.glob("gm_*.parquet"))
+    read = 0
+
+    def games() -> Iterator[tuple[dict[str, str], str]]:
+        nonlocal read
+        for path in files:
+            read += path.stat().st_size
+            for row in pq.read_table(path).to_pylist():
+                tags = {k: str(row[k]) for k in MIRROR_TAGS if row.get(k) is not None}
+                yield tags, row["movetext"] or ""
+
+    return games(), lambda: read
+
+
 def run(input_path: Path, out_dir: Path, cfg: Config) -> Stats:
     stats = Stats()
     writer = ShardWriter(out_dir, cfg.shard_rows)
-    text, bytes_read = open_text(input_path)
+    if input_path.is_dir():
+        games, bytes_read = parquet_games(input_path)
+        text = contextlib.nullcontext()
+    else:
+        text, bytes_read = open_text(input_path)
+        games = parse_games(text)
     started = time.perf_counter()
     with text:
-        for tags, movetext in parse_games(text):
+        for tags, movetext in games:
             stats.games_seen += 1
             row, reason = classify(tags, movetext, cfg)
             if row is None:

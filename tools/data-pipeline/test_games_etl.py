@@ -154,6 +154,48 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(sum(stats.rows.values()), stats.games_kept)
             self.assertEqual(set(seen.values()), set(etl.SPLITS))
 
+    def test_a_folder_of_mirror_parquet_gives_the_same_result_as_the_pgn(self) -> None:
+        """The Hugging Face mirror stores one game per row; the pipeline must not care."""
+        import pyarrow as pa
+
+        plain, plain_out, tmp_a = self.run_pipeline(".pgn")
+        with tmp_a, tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            games = [(t, m) for t, m in etl.parse_games(fixture_pgn().splitlines(True))
+                     if "Variant" not in t]  # the mirror holds standard games only
+            mirror = base / "mirror"
+            mirror.mkdir()
+            for part, start in enumerate(range(0, len(games), 100)):
+                chunk = games[start : start + 100]
+
+                def rating(tags: dict, key: str):
+                    return int(tags[key]) if tags.get(key, "").isdigit() else None
+
+                table = pa.table(
+                    {
+                        "Event": [t.get("Event") for t, _ in chunk],
+                        "Site": [t.get("Site") for t, _ in chunk],
+                        "Result": [t.get("Result") for t, _ in chunk],
+                        "WhiteElo": pa.array([rating(t, "WhiteElo") for t, _ in chunk], pa.int16()),
+                        "BlackElo": pa.array([rating(t, "BlackElo") for t, _ in chunk], pa.int16()),
+                        "Termination": [t.get("Termination") for t, _ in chunk],
+                        "TimeControl": [t.get("TimeControl") for t, _ in chunk],
+                        "movetext": [m for _, m in chunk],
+                    }
+                )
+                pq.write_table(table, mirror / f"gm_x_{part:03d}.parquet")
+            stats = etl.run(mirror, base / "out", etl.Config(shard_rows=100))
+            self.assertEqual(stats.games_seen, plain.games_seen - 1)  # no atomic game
+            self.assertEqual(stats.games_kept, plain.games_kept)
+            self.assertEqual(stats.rows, plain.rows)
+            self.assertEqual(stats.rejected["missing_rating"], 1)
+            self.assertGreater(stats.input_bytes, 0)
+            ours = {r["game_id"]: r for p in (base / "out").rglob("*.parquet")
+                    for r in pq.read_table(p).to_pylist()}
+            theirs = {r["game_id"]: r for p in plain_out.rglob("*.parquet")
+                      for r in pq.read_table(p).to_pylist()}
+            self.assertEqual(ours, theirs)
+
     def test_rows_carry_moves_and_clocks(self) -> None:
         _, out, tmp = self.run_pipeline(".pgn")
         with tmp:
