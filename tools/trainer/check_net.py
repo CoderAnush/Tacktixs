@@ -6,7 +6,7 @@ order shows up as a correlation near zero (or negative).
 
 Usage
 -----
-    python check_net.py <engine.exe> <net.nnue> <positions.txt> [--count 2000] [--skip 0]
+    python check_net.py <engine.exe> <net.nnue> <positions.txt> [--count 2000] [--skip 0] [--stride 1]
 
 `positions.txt` is bullet's text format (`<FEN> | <white-relative cp> | <result>`), as written by
 `hf_evals_to_bullet.py`. Prints the Pearson correlation and the mean absolute error in
@@ -21,11 +21,11 @@ import sys
 from pathlib import Path
 
 
-def read_positions(path: Path, count: int, skip: int) -> list[tuple[str, int]]:
+def read_positions(path: Path, count: int, skip: int, stride: int = 1) -> list[tuple[str, int]]:
     rows = []
     with path.open() as handle:
         for index, line in enumerate(handle):
-            if index < skip:
+            if index < skip or (index - skip) % stride:
                 continue
             fen, cp, _ = (part.strip() for part in line.split("|"))
             side = fen.split()[1]
@@ -81,10 +81,11 @@ def main() -> None:
     ap.add_argument("positions", type=Path)
     ap.add_argument("--count", type=int, default=2000)
     ap.add_argument("--skip", type=int, default=0)
+    ap.add_argument("--stride", type=int, default=1, help="use every Nth line, to spread the sample")
     ap.add_argument("--hce", action="store_true", help="also report the handcrafted evaluation")
     args = ap.parse_args()
 
-    rows = read_positions(args.positions, args.count, args.skip)
+    rows = read_positions(args.positions, args.count, args.skip, args.stride)
     fens = [r[0] for r in rows]
     labels = [r[1] for r in rows]
 

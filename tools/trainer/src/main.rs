@@ -1,6 +1,6 @@
-﻿//! Trains a Tacktixs network with `bullet`: (768 -> HIDDEN)x2 -> 1 with SCReLU.
+//! Trains a Tacktixs network with `bullet`: (768 -> HIDDEN)x2 -> 1 with SCReLU.
 //!
-//! Usage: tacktixs-trainer <data.bullet> <output_dir> <net_id> [superbatches] [hidden-unused]
+//! Usage: tacktixs-trainer <data.bullet> <output_dir> <net_id> [superbatches=30] [hidden=256]
 //!
 //! The architecture, feature order and quantisation (QA = 255, QB = 64, eval scale 400)
 //! match `crates/engine/src/nnue.rs`; `tools/trainer/convert_net.py` wraps the quantised
@@ -17,7 +17,6 @@ use bullet::{
     value::{ValueTrainerBuilder, loader},
 };
 
-const HIDDEN_SIZE: usize = 256;
 const SCALE: i32 = 400;
 const QA: i16 = 255;
 const QB: i16 = 64;
@@ -25,13 +24,14 @@ const QB: i16 = 64;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
-        eprintln!("usage: {} <data.bullet> <output_dir> <net_id> [superbatches]", args[0]);
+        eprintln!("usage: {} <data.bullet> <output_dir> <net_id> [superbatches] [hidden]", args[0]);
         std::process::exit(2);
     }
     let data_path = args[1].as_str();
     let output_dir = args[2].as_str();
     let net_id = args[3].clone();
     let superbatches: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(30);
+    let hidden: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(256);
 
     let mut trainer = ValueTrainerBuilder::default()
         .dual_perspective()
@@ -45,8 +45,8 @@ fn main() {
         ])
         .loss_fn(|output, target| output.sigmoid().squared_error(target))
         .build(|builder, stm_inputs, ntm_inputs| {
-            let l0 = builder.new_affine("l0", 768, HIDDEN_SIZE);
-            let l1 = builder.new_affine("l1", 2 * HIDDEN_SIZE, 1);
+            let l0 = builder.new_affine("l0", 768, hidden);
+            let l1 = builder.new_affine("l1", 2 * hidden, 1);
             let stm_hidden = l0.forward(stm_inputs).screlu();
             let ntm_hidden = l0.forward(ntm_inputs).screlu();
             l1.forward(stm_hidden.concat(ntm_hidden))
