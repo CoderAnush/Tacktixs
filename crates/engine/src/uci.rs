@@ -19,6 +19,7 @@ const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 struct Options {
     hash: u32,
     threads: u32,
+    multi_pv: u32,
 }
 
 impl Options {
@@ -26,6 +27,7 @@ impl Options {
         Options {
             hash: 16,
             threads: 1,
+            multi_pv: 1,
         }
     }
 }
@@ -87,6 +89,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "id author {AUTHOR}")?;
                 writeln!(out, "option name Hash type spin default 16 min 1 max 1024")?;
                 writeln!(out, "option name Threads type spin default 1 min 1 max 1")?;
+                writeln!(out, "option name MultiPV type spin default 1 min 1 max 500")?;
                 writeln!(out, "uciok")?;
             }
             Some("isready") => writeln!(out, "readyok")?,
@@ -148,6 +151,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                                 .take()
                                 .unwrap_or_else(|| TranspositionTable::new(options.hash as usize));
 
+                            let multi_pv = options.multi_pv as usize;
                             let (tx, rx) = mpsc::channel();
 
                             let handle = thread::Builder::new()
@@ -162,6 +166,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                                         &move |info: &str| {
                                             let _ = info_tx.send(SearchMsg::Info(info.to_owned()));
                                         },
+                                        multi_pv,
                                     );
                                     let bestmove = match result.best_move {
                                         Some(m) => format!("bestmove {m}"),
@@ -244,6 +249,11 @@ fn parse_setoption(words: &[&str], options: &mut Options) {
                 options.threads = v.clamp(1, 1);
             }
         }
+        "MultiPV" => {
+            if let Ok(v) = value.parse::<u32>() {
+                options.multi_pv = v.clamp(1, 500);
+            }
+        }
         _ => {}
     }
 }
@@ -269,6 +279,10 @@ fn parse_go_params(words: &[&str]) -> Limits {
             "binc" => {
                 i += 1;
                 limits.binc = words.get(i).and_then(|w| w.parse().ok());
+            }
+            "movestogo" => {
+                i += 1;
+                limits.movestogo = words.get(i).and_then(|w| w.parse().ok());
             }
             "movetime" => {
                 i += 1;
