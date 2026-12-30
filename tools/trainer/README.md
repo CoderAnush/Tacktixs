@@ -16,6 +16,7 @@ Everything large lives outside the repo (ADR 0005), under `C:\data\tacktixs`.
 | `check_net.py` | Loads a network in the engine and compares its `eval` with the labels |
 | `../data-pipeline/fetch_hf_evals.py` | Downloads only the needed columns of the Hugging Face evaluation shards |
 | `../data-pipeline/hf_evals_to_bullet.py` | Parquet to bullet text format |
+| `selfplay_loop.py` | One command: self-play data, training, match, promotion (see below) |
 
 ## Reproduce
 
@@ -102,3 +103,52 @@ already included in the figures above.
 **Not yet tried.** The data are human-game positions scored by a deep search, not positions
 from this engine's own search; self-play data (ticket 16) and a SIMD inference path are the
 obvious next steps.
+## Self-play loop
+
+```powershell
+python selfplay_loop.py --run-dir C:\data\tacktixs\loop\run1 --generations 1
+```
+
+The engine's `datagen` subcommand plays itself at a fixed number of nodes per move and writes
+`FEN | white-relative cp | white-relative result` text for `bullet-utils`:
+
+```text
+tacktixs datagen --out DIR [--games N] [--chunk-games N] [--nodes N] [--threads N]
+                 [--seed N] [--net FILE] [--random-plies N] [--hash MB]
+```
+
+Games start after 8 random plies (kept only if the search finds the position level, within 500 cp) and a position is recorded when it is not in check and the best move is quiet
+(no capture or promotion), with a score under 3000 cp. A game is won once one side has been
+1500 cp ahead for four plies running, drawn on the 50-move rule, threefold repetition,
+insufficient material, or at 400 plies. A seed fixes the output exactly, whatever the thread
+count.
+
+The loop keeps each generation in `<run-dir>/gen-NNN/`:
+
+| Stage | Output | Skipped when |
+|-------|--------|--------------|
+| datagen (champion network, or handcrafted evaluation before there is one) | `data/chunk-*.txt` | the chunk file exists (chunks are written whole, via a temporary file) |
+| prepare: convert and shuffle | `train.bullet` | it exists |
+| train and wrap for the engine | `candidate.nnue` | it exists |
+| match: SPRT candidate vs champion, same binary, 10+0.1 | `result.json`, `match.pgn` | `result.json` exists |
+
+Restarting the command resumes at the first unfinished stage (an interrupted match restarts
+from its first game).
+
+### Promotion rule
+
+A candidate becomes the champion (`<run-dir>/champion.nnue`, described by `champion.json` with
+its checksum and match result) **if and only if the SPRT accepts H1**: with alpha = beta = 0.05
+and bounds `--elo0 0 --elo1 10`, the candidate is shown to beat the champion by about 10 Elo
+or more. A match that accepts H0, or reaches `--max-games` (default 2000) without deciding, does
+not promote. Before any champion exists the opponent is the handcrafted evaluation. Elo is
+self-play between two versions of one engine, not a CCRL, `UCI_Elo` or Lichess rating.
+
+`--wdl` (default 0.25) blends the game result into the target; it must be 0 when
+`--extra-data` mixes in the evaluation-only Lichess set, whose results are all 0.5.
+
+Smoke test, 2026-12-30: 600 games (about 40k positions, 3 superbatches, 60-game match) ran all
+four stages in about six minutes and correctly did not promote the resulting weak network; a
+second run after deleting a result and two chunks redid only the missing work. Real runs need
+millions of positions per generation (about 1,300 positions per second at 5,000 nodes on this
+machine's 14 search threads).

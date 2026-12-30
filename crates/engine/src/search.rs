@@ -59,6 +59,9 @@ fn allocated_time(limits: &Limits, side: Color) -> Option<Duration> {
 /// The result of a search.
 pub struct SearchResult {
     pub best_move: Option<Move>,
+    /// Score of the last completed depth, in centipawns for the side to move (mate scores
+    /// as in the search). Zero when the answer was forced and nothing was searched.
+    pub score: i32,
 }
 
 /// Maximum search depth.
@@ -250,12 +253,16 @@ pub fn search(
 ) -> SearchResult {
     let moves = legal_moves(position);
     if moves.is_empty() {
-        return SearchResult { best_move: None };
+        return SearchResult {
+            best_move: None,
+            score: 0,
+        };
     }
 
     if moves.len() == 1 {
         return SearchResult {
             best_move: Some(moves[0]),
+            score: 0,
         };
     }
 
@@ -355,6 +362,7 @@ fn main_search(
     let mut state = new_search_state(position, tt, net, stop, start, time_limit, node_limit);
 
     let mut best_move = first_move;
+    let mut reported_score = 0;
     let mut prev_scores = vec![0i32; num_pvs];
 
     'depth: for depth in 1..=max_depth {
@@ -409,6 +417,9 @@ fn main_search(
             }
 
             prev_scores[pv_idx] = score;
+            if pv_idx == 0 {
+                reported_score = score;
+            }
 
             let pv = extract_pv_safe(state.position, state.tt, depth);
 
@@ -469,6 +480,7 @@ fn main_search(
 
     SearchResult {
         best_move: Some(best_move),
+        score: reported_score,
     }
 }
 
