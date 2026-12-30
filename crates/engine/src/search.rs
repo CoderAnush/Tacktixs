@@ -17,11 +17,14 @@ pub struct Limits {
     pub btime: Option<u64>,
     pub winc: Option<u64>,
     pub binc: Option<u64>,
+    pub movestogo: Option<u64>,
     pub movetime: Option<u64>,
     pub depth: Option<u32>,
     pub nodes: Option<u64>,
     pub infinite: bool,
 }
+
+const MOVE_OVERHEAD_MS: u64 = 50;
 
 /// Decide how long to think, in milliseconds.
 fn allocated_time(limits: &Limits, side: Color) -> Option<Duration> {
@@ -29,7 +32,7 @@ fn allocated_time(limits: &Limits, side: Color) -> Option<Duration> {
         return None;
     }
     if let Some(ms) = limits.movetime {
-        return Some(Duration::from_millis(ms.saturating_sub(5)));
+        return Some(Duration::from_millis(ms.saturating_sub(MOVE_OVERHEAD_MS)));
     }
     let (time, inc) = match side {
         Color::White => (limits.wtime, limits.winc),
@@ -37,8 +40,16 @@ fn allocated_time(limits: &Limits, side: Color) -> Option<Duration> {
     };
     if let Some(remaining) = time {
         let inc_ms = inc.unwrap_or(0);
-        let target = remaining / 30 + inc_ms * 4 / 5;
-        let target = target.max(10).min(remaining.saturating_sub(50));
+        let usable = remaining.saturating_sub(MOVE_OVERHEAD_MS);
+        let target = if let Some(mtg) = limits.movestogo {
+            let moves = mtg.max(1);
+            usable / moves + inc_ms * 3 / 4
+        } else if inc_ms > 0 {
+            usable / 20 + inc_ms * 3 / 4
+        } else {
+            usable / 30
+        };
+        let target = target.max(10).min(usable);
         return Some(Duration::from_millis(target));
     }
     None
@@ -78,6 +89,7 @@ struct SearchState<'a> {
     killers: Vec<[Move; 2]>,
     history: Vec<Vec<Vec<i32>>>,
     countermove: Vec<Vec<Vec<Move>>>,
+    root_excluded: Vec<Move>,
 }
 
 impl SearchState<'_> {
@@ -162,6 +174,7 @@ fn new_search_state<'a>(
         killers: vec![[NULL_MOVE; 2]; MAX_DEPTH as usize],
         history: vec![vec![vec![0i32; 64]; 64]; 2],
         countermove: vec![vec![vec![NULL_MOVE; 64]; 64]; 2],
+        root_excluded: Vec::new(),
     }
 }
 
@@ -170,12 +183,14 @@ type InfoCallback = dyn Fn(&str) + Send;
 
 /// Run the search. `stop` is set by another thread to interrupt.
 /// `info_fn` is called with UCI info strings to send to the GUI.
+/// `multi_pv` is the number of principal variations to report (1 = normal).
 pub fn search(
     position: &mut Position,
     limits: &Limits,
     stop: Arc<AtomicBool>,
     tt: &mut TranspositionTable,
     info_fn: &InfoCallback,
+    multi_pv: usize,
 ) -> SearchResult {
     let moves = legal_moves(position);
     if moves.is_empty() {
@@ -188,6 +203,7 @@ pub fn search(
         };
     }
 
+    let num_pvs = multi_pv.clamp(1, moves.len());
     let time_limit = allocated_time(limits, position.side_to_move());
     let start = Instant::now();
     let max_depth = limits.depth.unwrap_or(MAX_DEPTH as u32) as i32;
@@ -197,91 +213,115 @@ pub fn search(
     let mut state = new_search_state(position, tt, stop, start, time_limit, limits.nodes);
 
     let mut best_move = moves[0];
-    let mut prev_score = 0i32;
+    let mut prev_scores = vec![0i32; num_pvs];
 
-    for depth in 1..=max_depth {
-        let score = if depth <= 3 {
-            alpha_beta(
-                &mut state,
-                depth,
-                -MATE_SCORE,
-                MATE_SCORE,
-                0,
-                true,
-                NULL_MOVE,
-            )
-        } else {
-            let mut window = 25i32;
-            let mut a = prev_score - window;
-            let mut b = prev_score + window;
-            let mut s;
-            loop {
-                s = alpha_beta(&mut state, depth, a, b, 0, true, NULL_MOVE);
-                if state.aborted {
-                    break;
-                }
-                if s <= a {
-                    a = (a - window).max(-MATE_SCORE);
-                    window *= 2;
-                } else if s >= b {
-                    b = (b + window).min(MATE_SCORE);
-                    window *= 2;
-                } else {
-                    break;
-                }
-                if window > 1000 {
-                    a = -MATE_SCORE;
-                    b = MATE_SCORE;
-                }
-            }
-            s
-        };
+    'depth: for depth in 1..=max_depth {
+        let mut excluded: Vec<Move> = Vec::new();
+        let mut depth_aborted = false;
 
-        if state.aborted && depth > 1 {
-            break;
-        }
+        #[allow(clippy::needless_range_loop)]
+        for pv_idx in 0..num_pvs {
+            state.root_excluded = excluded.clone();
 
-        prev_score = score;
-
-        let pv = extract_pv_safe(state.position, state.tt, depth);
-
-        if !pv.is_empty() {
-            best_move = pv[0];
-        }
-
-        let elapsed_ms = state.start.elapsed().as_millis().max(1) as u64;
-        let nps = state.nodes * 1000 / elapsed_ms;
-
-        let score_str = if score.abs() > MATE_THRESHOLD {
-            let mate_in = if score > 0 {
-                (MATE_SCORE - score + 1) / 2
+            let prev_score = prev_scores[pv_idx];
+            let score = if depth <= 3 || pv_idx > 0 {
+                alpha_beta(
+                    &mut state,
+                    depth,
+                    -MATE_SCORE,
+                    MATE_SCORE,
+                    0,
+                    true,
+                    NULL_MOVE,
+                )
             } else {
-                -(MATE_SCORE + score + 1) / 2
+                let mut window = 25i32;
+                let mut a = prev_score - window;
+                let mut b = prev_score + window;
+                let mut s;
+                loop {
+                    s = alpha_beta(&mut state, depth, a, b, 0, true, NULL_MOVE);
+                    if state.aborted {
+                        break;
+                    }
+                    if s <= a {
+                        a = (a - window).max(-MATE_SCORE);
+                        window *= 2;
+                    } else if s >= b {
+                        b = (b + window).min(MATE_SCORE);
+                        window *= 2;
+                    } else {
+                        break;
+                    }
+                    if window > 1000 {
+                        a = -MATE_SCORE;
+                        b = MATE_SCORE;
+                    }
+                }
+                s
             };
-            format!("score mate {mate_in}")
-        } else {
-            format!("score cp {score}")
-        };
 
-        let pv_str: String = pv.iter().map(|m| format!(" {m}")).collect();
-        let info = format!(
-            "info depth {depth} {score_str} nodes {} nps {nps} time {elapsed_ms} pv{pv_str}",
-            state.nodes,
-        );
-        info_fn(&info);
+            if state.aborted && depth > 1 {
+                depth_aborted = true;
+                break;
+            }
 
-        if state.aborted {
+            prev_scores[pv_idx] = score;
+
+            let pv = extract_pv_safe(state.position, state.tt, depth);
+
+            if pv_idx == 0 && !pv.is_empty() {
+                best_move = pv[0];
+            }
+
+            if !pv.is_empty() {
+                excluded.push(pv[0]);
+            }
+
+            let elapsed_ms = state.start.elapsed().as_millis().max(1) as u64;
+            let nps = state.nodes * 1000 / elapsed_ms;
+
+            let score_str = if score.abs() > MATE_THRESHOLD {
+                let mate_in = if score > 0 {
+                    (MATE_SCORE - score + 1) / 2
+                } else {
+                    -(MATE_SCORE + score + 1) / 2
+                };
+                format!("score mate {mate_in}")
+            } else {
+                format!("score cp {score}")
+            };
+
+            let pv_str: String = pv.iter().map(|m| format!(" {m}")).collect();
+            let multipv_str = if num_pvs > 1 {
+                format!(" multipv {}", pv_idx + 1)
+            } else {
+                String::new()
+            };
+            let info = format!(
+                "info depth {depth}{multipv_str} {score_str} nodes {} nps {nps} time {elapsed_ms} pv{pv_str}",
+                state.nodes,
+            );
+            info_fn(&info);
+
+            if state.aborted {
+                depth_aborted = true;
+                break;
+            }
+        }
+
+        if depth_aborted {
             break;
         }
 
-        if score.abs() > MATE_THRESHOLD {
+        if prev_scores[0].abs() > MATE_THRESHOLD {
             break;
         }
 
         if let Some(limit) = time_limit
             && state.start.elapsed() >= limit / 2
         {
-            break;
+            break 'depth;
         }
     }
 
@@ -389,6 +429,7 @@ fn alpha_beta(
 
     let mut scored_moves: Vec<(Move, i32)> = moves
         .iter()
+        .filter(|&&m| !is_root || !state.root_excluded.contains(&m))
         .map(|&m| {
             let score = move_order_score(
                 state.position,
@@ -402,6 +443,9 @@ fn alpha_beta(
             (m, score)
         })
         .collect();
+    if scored_moves.is_empty() {
+        return alpha;
+    }
     scored_moves.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     let mut best_move = scored_moves[0].0;
