@@ -7,7 +7,9 @@ A from-scratch chess engine with two modes:
 
 Study and analysis use only: Tacktixs is not meant for assistance during live rated games.
 
-**Status:** planning complete, implementation starting. Engine strength is reported as a measured rating against anchor engines (see `docs/adr/0001-engine-mode-targets-a-measured-rating.md`); it does not claim "Stockfish level".
+**Status:** Engine Mode plays complete UCI games with an NNUE evaluation trained on this machine; Human Mode is not built yet.
+
+**Measured strength** (details and limits in `docs/strength.md`): the engine with its first network is about **930 Elo below akimbo 0.8.0 at equal time** (10+0.1, one thread, this laptop; roughly +/- 90 from match statistics alone), and the network adds **+161 Elo** over the handcrafted evaluation it replaced. There is no CCRL, `UCI_Elo` or Lichess rating yet, and the engine does not claim "Stockfish level" (see `docs/adr/0001-engine-mode-targets-a-measured-rating.md`).
 
 ## Build and run
 

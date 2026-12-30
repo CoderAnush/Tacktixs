@@ -160,11 +160,12 @@ def stage_train(args, gen: Path, data: Path) -> Path:
     cuda = env.get("CUDA_PATH", CUDA_DEFAULT)
     env["CUDA_PATH"] = cuda
     env["PATH"] = str(Path(cuda) / "bin") + os.pathsep + env.get("PATH", "")
-    run([args.trainer, paths, gen / "train", net_id, args.superbatches, args.hidden, args.wdl],
-        gen / "train.log", env)
+    run([args.trainer, paths, gen / "train", net_id, args.superbatches, args.hidden, args.wdl,
+         args.buckets, args.activation], gen / "train.log", env)
     quantised = gen / "train" / f"{net_id}-{args.superbatches}" / "quantised.bin"
     out = run([sys.executable, HERE / "convert_net.py", quantised, candidate, "--hidden",
-               args.hidden], gen / "convert_net.log")
+               args.hidden, "--buckets", args.buckets, "--activation", args.activation],
+              gen / "convert_net.log")
     print("  " + out.strip().splitlines()[-1])
     return candidate
 
@@ -236,6 +237,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     t = ap.add_argument_group("training")
     t.add_argument("--superbatches", type=int, default=40)
     t.add_argument("--hidden", type=int, default=256)
+    t.add_argument("--buckets", type=int, default=1, choices=[1, 8], help="output buckets")
+    t.add_argument("--activation", default="screlu", choices=["screlu", "crelu"])
     t.add_argument("--wdl", type=float, default=0.25,
                    help="weight of the game result in the target (0 = score only)")
     t.add_argument("--extra-data", nargs="*", default=[],
