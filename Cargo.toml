@@ -6,8 +6,8 @@ members = ["crates/engine"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/CoderAnush/Tacktixs"
-authors = ["CoderAnush"]
+repository = "https://github.com/anushramesh/Tacktixs"
+authors = ["Anush Ramesh"]
 
 [profile.release]
 lto = "fat"

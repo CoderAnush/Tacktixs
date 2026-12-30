@@ -27,7 +27,7 @@ A from-scratch chess engine (Rust, UCI) with **Engine Mode** and **Human Mode**.
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues for `CoderAnush/Tacktixs` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues for `anushramesh/Tacktixs` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
