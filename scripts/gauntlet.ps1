@@ -43,11 +43,11 @@ $fastchess = "C:\data\tacktixs\tools\fastchess\fastchess-windows-x86-64\fastches
 $anchorsDir = "C:\data\tacktixs\tools\engines"
 
 # Anchor engines with their approximate CCRL 40/15 ratings.
-# These ratings are from the CCRL lists and are used as reference anchors only.
+# These ratings are as listed in the akimbo README (unverified against CCRL itself).
 # See docs/anchors.md for sources.
 $anchors = @(
-    @{ Name = "akimbo-0.7.0"; Exe = "$anchorsDir\akimbo-0.7.0\akimbo-0.7.0-win-avx2.exe"; Rating = 2450 },
-    @{ Name = "akimbo-0.8.0"; Exe = "$anchorsDir\akimbo-0.8.0\akimbo-0.8.0-avx2.exe"; Rating = 2600 }
+    @{ Name = "akimbo-0.7.0"; Exe = "$anchorsDir\akimbo-0.7.0\akimbo-0.7.0-win-avx2.exe"; Rating = 3389 },
+    @{ Name = "akimbo-0.8.0"; Exe = "$anchorsDir\akimbo-0.8.0\akimbo-0.8.0-avx2.exe"; Rating = 3438 }
 )
 
 # Validate paths

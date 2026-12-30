@@ -1,9 +1,10 @@
 //! NNUE evaluation: (768 -> HIDDEN) x 2 -> 1 with quantised integer inference
 //! and incremental accumulator updates.
 //!
-//! Architecture: one 768-input accumulator per side, SCReLU activation, the side to move's
-//! accumulator first, then one output neuron. This is the layout `bullet` trains and saves
-//! (see `tools/trainer`), so its quantised weights load without any transformation.
+//! Architecture: one 768-input accumulator per side, a SCReLU or CReLU activation, the side to
+//! move's accumulator first, then one output neuron chosen from several "output buckets" by
+//! how many pieces are on the board. This is the layout `bullet` trains and saves (see
+//! `tools/trainer`), so its quantised weights load without any transformation.
 //!
 //! Features: 768 = 2 colours x 6 piece types x 64 squares, from each side's own point of view.
 //! Feature index = (colour * 6 + piece_type) * 64 + square, where colour is 0 for the
@@ -12,13 +13,16 @@
 //! Quantisation (QA = 255, QB = 64, eval scale 400):
 //! - Feature weights and biases: i16, scaled by QA
 //! - Output weights: i16, scaled by QB
-//! - Output bias: i16, scaled by QA * QB
+//! - Output biases: i16, scaled by QA * QB
 //! - Accumulators: i16, updated incrementally
-//! - SCReLU activation: clamp to [0, QA], then square
+//! - SCReLU activation: clamp to [0, QA], then square; CReLU: clamp only
+//! - Output bucket: (pieces on the board - 2) / ceil(32 / buckets), as in bullet's
+//!   `MaterialCount`
 //!
-//! File: a 16-byte header (`TACK`, version, input size, hidden size, little-endian u32s), then
-//! feature weights (feature-major, `HIDDEN` values per feature), feature biases, output
-//! weights, output bias. No padding.
+//! File: a 24-byte header (`TACK`, version, input size, hidden size, output buckets,
+//! activation: 0 = CReLU, 1 = SCReLU; little-endian u32s), then feature weights
+//! (feature-major, `HIDDEN` values per feature), feature biases, output weights (bucket-major,
+//! `2 * HIDDEN` per bucket, side to move first), one output bias per bucket. No padding.
 
 use crate::position::Position;
 use crate::types::{Color, Move, PieceKind, Square, squares};
@@ -35,7 +39,18 @@ const MAX_EVAL: i32 = 20_000;
 
 /// Network file magic bytes.
 const MAGIC: [u8; 4] = *b"TACK";
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
+const HEADER_BYTES: usize = 24;
+
+/// Most output buckets a file may declare.
+const MAX_OUTPUT_BUCKETS: usize = 64;
+
+/// How the hidden layer is squashed before the output layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activation {
+    CReLU,
+    SCReLU,
+}
 
 /// Maximum hidden layer size we support.
 const MAX_HIDDEN: usize = 512;
@@ -86,8 +101,10 @@ pub struct Network {
     hidden_size: usize,
     feature_weights: Vec<i16>, // [hidden_size][INPUT_SIZE], row-major
     feature_biases: Vec<i16>,  // [hidden_size]
-    output_weights: Vec<i16>,  // [hidden_size * 2] (us concat them)
-    output_bias: i32,
+    output_weights: Vec<i16>,  // [output_buckets][hidden_size * 2] (us concat them)
+    output_biases: Vec<i32>,   // [output_buckets]
+    output_buckets: usize,
+    activation: Activation,
 }
 
 impl Network {
@@ -99,7 +116,7 @@ impl Network {
 
     /// Parse a network from raw bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Network, String> {
-        if data.len() < 16 {
+        if data.len() < HEADER_BYTES {
             return Err("file too short for header".into());
         }
         if data[0..4] != MAGIC {
@@ -117,6 +134,16 @@ impl Network {
         }
         let input_size = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
         let hidden_size = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+        let output_buckets = u32::from_le_bytes(data[16..20].try_into().unwrap()) as usize;
+        let activation = match u32::from_le_bytes(data[20..24].try_into().unwrap()) {
+            0 => Activation::CReLU,
+            1 => Activation::SCReLU,
+            other => {
+                return Err(format!(
+                    "unknown activation {other} (0 = CReLU, 1 = SCReLU)"
+                ));
+            }
+        };
 
         if input_size != INPUT_SIZE {
             return Err(format!("input size {input_size} != {INPUT_SIZE}"));
@@ -127,15 +154,21 @@ impl Network {
             ));
         }
 
+        if output_buckets == 0 || output_buckets > MAX_OUTPUT_BUCKETS {
+            return Err(format!(
+                "output buckets {output_buckets} out of range 1..{MAX_OUTPUT_BUCKETS}"
+            ));
+        }
+
         let fw_count = hidden_size * INPUT_SIZE;
         let fb_count = hidden_size;
-        let ow_count = hidden_size * 2;
+        let ow_count = hidden_size * 2 * output_buckets;
 
-        let expected_bytes = 16
+        let expected_bytes = HEADER_BYTES
             + fw_count * 2  // feature weights (i16)
             + fb_count * 2  // feature biases (i16)
             + ow_count * 2  // output weights (i16)
-            + 2; // output bias (i16)
+            + output_buckets * 2; // output biases (i16)
 
         if data.len() != expected_bytes {
             return Err(format!(
@@ -144,7 +177,7 @@ impl Network {
             ));
         }
 
-        let mut offset = 16;
+        let mut offset = HEADER_BYTES;
 
         let feature_weights = read_i16_vec(&data[offset..], fw_count);
         offset += fw_count * 2;
@@ -155,7 +188,10 @@ impl Network {
         let output_weights = read_i16_vec(&data[offset..], ow_count);
         offset += ow_count * 2;
 
-        let output_bias = i32::from(i16::from_le_bytes([data[offset], data[offset + 1]]));
+        let output_biases: Vec<i32> = read_i16_vec(&data[offset..], output_buckets)
+            .into_iter()
+            .map(i32::from)
+            .collect();
 
         if let Some(w) = output_weights
             .iter()
@@ -166,14 +202,16 @@ impl Network {
             ));
         }
 
-        // The inference loop sums squared activations (at most QA^2) times these weights in
-        // i32; this bound makes that overflow-free for any input.
-        let weight_mass: i64 = output_weights.iter().map(|&w| i64::from(w).abs()).sum();
-        if weight_mass * i64::from(QA * QA) > i64::from(i32::MAX) {
-            return Err(format!(
-                "output weights too large: absolute sum {weight_mass}, limit {}",
-                i64::from(i32::MAX) / i64::from(QA * QA)
-            ));
+        // The inference loop sums squared activations (at most QA^2) times a bucket's weights
+        // in i32; this bound makes that overflow-free for any input.
+        for bucket in output_weights.chunks(hidden_size * 2) {
+            let weight_mass: i64 = bucket.iter().map(|&w| i64::from(w).abs()).sum();
+            if weight_mass * i64::from(QA * QA) > i64::from(i32::MAX) {
+                return Err(format!(
+                    "output weights too large: absolute sum {weight_mass} in one bucket, limit {}",
+                    i64::from(i32::MAX) / i64::from(QA * QA)
+                ));
+            }
         }
 
         Ok(Network {
@@ -181,12 +219,20 @@ impl Network {
             feature_weights,
             feature_biases,
             output_weights,
-            output_bias,
+            output_biases,
+            output_buckets,
+            activation,
         })
     }
 
     pub fn hidden_size(&self) -> usize {
         self.hidden_size
+    }
+
+    /// Which output bucket scores a board with `piece_count` pieces.
+    fn bucket(&self, piece_count: usize) -> usize {
+        let divisor = 32usize.div_ceil(self.output_buckets);
+        (piece_count.saturating_sub(2) / divisor).min(self.output_buckets - 1)
     }
 }
 
@@ -219,6 +265,8 @@ impl Accumulator {
 pub struct NnueState {
     pub accumulators: [Accumulator; 2], // [White, Black]
     hidden_size: usize,
+    /// Pieces on the board, which picks the output bucket.
+    piece_count: usize,
 }
 
 impl NnueState {
@@ -226,12 +274,14 @@ impl NnueState {
         NnueState {
             accumulators: [Accumulator::new(hidden_size), Accumulator::new(hidden_size)],
             hidden_size,
+            piece_count: 0,
         }
     }
 
     /// Reset both accumulators to biases and add all pieces.
     pub fn refresh(&mut self, net: &Network, pieces: &[(Color, PieceKind, Square)]) {
         let hs = self.hidden_size;
+        self.piece_count = pieces.len();
 
         for (side, acc) in self.accumulators.iter_mut().enumerate() {
             let perspective = if side == 0 {
@@ -315,6 +365,7 @@ impl NnueState {
         };
         if let Some(victim) = before.piece_on(captured_at) {
             self.remove_feature(net, victim.color, victim.kind, captured_at);
+            self.piece_count -= 1;
         }
 
         let arriving = m.promotion().unwrap_or(piece.kind);
@@ -342,33 +393,38 @@ impl NnueState {
         let us = &self.accumulators[us_idx];
         let them = &self.accumulators[them_idx];
 
+        let bucket = net.bucket(self.piece_count);
+        let weights = &net.output_weights[bucket * 2 * hs..(bucket + 1) * 2 * hs];
+        let (us_weights, them_weights) = weights.split_at(hs);
+
         // 32-bit is enough: `Network::from_bytes` rejects output weights whose absolute sum
         // times QA^2 could pass `i32::MAX`, so no partial sum can overflow. Keeping the inner
-        // loop in i32 lets the compiler vectorise it.
-        let mut sum: i32 = 0;
-
-        // SCReLU on the side to move's accumulator, with output_weights[0..hs].
-        for (&value, &weight) in us.values[..hs].iter().zip(&net.output_weights[..hs]) {
-            sum += screlu_term(value, weight);
-        }
-
-        // SCReLU on the other side's accumulator, with output_weights[hs..2*hs].
-        for (&value, &weight) in them.values[..hs]
-            .iter()
-            .zip(&net.output_weights[hs..2 * hs])
-        {
-            sum += screlu_term(value, weight);
-        }
+        // loops in i32 lets the compiler vectorise them.
+        let sum = layer_sum(net.activation, &us.values[..hs], us_weights)
+            + layer_sum(net.activation, &them.values[..hs], them_weights);
 
         let mut sum = i64::from(sum);
-        // QA^2 * QB down to QA * QB, add the bias, then scale to centipawns.
-        sum /= i64::from(QA);
-        sum += i64::from(net.output_bias);
+        if net.activation == Activation::SCReLU {
+            // QA^2 * QB down to QA * QB.
+            sum /= i64::from(QA);
+        }
+        sum += i64::from(net.output_biases[bucket]);
         let centipawns = sum * SCALE / i64::from(QA * QB);
         centipawns.clamp(-i64::from(MAX_EVAL), i64::from(MAX_EVAL)) as i32
     }
 }
 
+/// Sum of one side's activated hidden units times their output weights.
+#[inline(always)]
+fn layer_sum(activation: Activation, values: &[i16], weights: &[i16]) -> i32 {
+    let pairs = values.iter().zip(weights);
+    match activation {
+        Activation::SCReLU => pairs.map(|(&v, &w)| screlu_term(v, w)).sum(),
+        Activation::CReLU => pairs
+            .map(|(&v, &w)| i32::from(v.clamp(0, QA as i16)) * i32::from(w))
+            .sum(),
+    }
+}
 /// One output-layer term: the clamped activation squared, times the weight.
 ///
 /// `clamped * weight` fits an i16 because the loader limits weights to `MAX_OUTPUT_WEIGHT`
@@ -421,7 +477,7 @@ pub fn evaluate_float(
         let clamped = them_acc[j].clamp(0.0, 1.0);
         sum += clamped * clamped * (net.output_weights[hs + j] as f64 / QB as f64);
     }
-    sum += net.output_bias as f64 / (QA * QB) as f64;
+    sum += net.output_biases[0] as f64 / (QA * QB) as f64;
 
     // Convert to centipawns (the float model works in score units, multiply by 400)
     sum * SCALE as f64
@@ -435,6 +491,8 @@ pub fn make_test_network(hidden_size: usize) -> Vec<u8> {
     data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
     data.extend_from_slice(&(hidden_size as u32).to_le_bytes());
+    data.extend_from_slice(&1u32.to_le_bytes()); // one output bucket
+    data.extend_from_slice(&1u32.to_le_bytes()); // SCReLU
 
     // Feature weights: small deterministic values
     for i in 0..(hidden_size * INPUT_SIZE) {
@@ -545,6 +603,8 @@ mod tests {
         data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
         data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes()); // one output bucket
+        data.extend_from_slice(&1u32.to_le_bytes()); // SCReLU
         for _ in 0..hidden * INPUT_SIZE {
             data.extend_from_slice(&255i16.to_le_bytes());
         }
@@ -580,6 +640,8 @@ mod tests {
         data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
         data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes()); // one output bucket
+        data.extend_from_slice(&1u32.to_le_bytes()); // SCReLU
         data.resize(data.len() + (hidden * INPUT_SIZE + hidden) * 2, 0);
         for _ in 0..hidden * 2 {
             data.extend_from_slice(&200i16.to_le_bytes());
@@ -597,6 +659,8 @@ mod tests {
         data.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         data.extend_from_slice(&(INPUT_SIZE as u32).to_le_bytes());
         data.extend_from_slice(&(hidden as u32).to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes()); // one output bucket
+        data.extend_from_slice(&1u32.to_le_bytes()); // SCReLU
         data.resize(data.len() + (hidden * INPUT_SIZE + hidden) * 2, 0);
         for _ in 0..hidden * 2 {
             data.extend_from_slice(&128i16.to_le_bytes());
@@ -662,6 +726,7 @@ mod tests {
                 let undo = pos.make(m);
                 let mut full = NnueState::new(16);
                 full.refresh(&net, &collect_pieces(&pos));
+                assert_eq!(inc.piece_count, full.piece_count, "{fen} after {m}");
                 for side in [Color::White, Color::Black] {
                     assert_eq!(
                         inc.evaluate(&net, side),

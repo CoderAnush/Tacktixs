@@ -53,15 +53,21 @@ measurement is dominated by the engine's weakness, not opening selection.
 
 ## Anchor engines
 
+> Correction, 2026-12-30: this page used to list akimbo 0.7.0 at ~2450 and 0.8.0 at ~2600.
+> Those figures had no source. The akimbo README lists 3389 and 3438, which is what is quoted
+> below; both are still the project's own statement, not read from the CCRL site. The engines
+> are far stronger than Tacktixs, so equal-time matches say little; `scripts/ladder.ps1` chains
+> matches through time-reduced anchors instead (see `docs/strength.md`).
+
 ### akimbo 0.7.0
 
 | Field | Value |
 |-------|-------|
 | Author | Jamie Whiting |
-| Source | <https://github.com/JamesMHWhiting/akimbo/releases/tag/v0.7.0> |
+| Source | <https://github.com/jw1912/akimbo/releases/tag/v0.7.0> |
 | License | MIT |
-| Approximate CCRL 40/15 rating | ~2450 |
-| CCRL source | <https://www.computerchess.org.uk/ccrl/4040/> (search "akimbo") |
+| CCRL 40/15 rating, as listed in the akimbo README | 3389 (unverified against CCRL itself) |
+| Rating source | <https://github.com/jw1912/akimbo#readme>, release table, read 2026-12-30 |
 | Binary | `C:\data\tacktixs\tools\engines\akimbo-0.7.0\akimbo-0.7.0-win-avx2.exe` |
 | Redistribution | MIT license permits redistribution. Binaries are stored locally under the data directory, **not** checked into the repository (ADR 0005). |
 
@@ -70,10 +76,10 @@ measurement is dominated by the engine's weakness, not opening selection.
 | Field | Value |
 |-------|-------|
 | Author | Jamie Whiting |
-| Source | <https://github.com/JamesMHWhiting/akimbo/releases/tag/v0.8.0> |
+| Source | <https://github.com/jw1912/akimbo/releases/tag/v0.8.0> |
 | License | MIT |
-| Approximate CCRL 40/15 rating | ~2600 |
-| CCRL source | <https://www.computerchess.org.uk/ccrl/4040/> (search "akimbo") |
+| CCRL 40/15 rating, as listed in the akimbo README | 3438 (unverified against CCRL itself) |
+| Rating source | <https://github.com/jw1912/akimbo#readme>, release table, read 2026-12-30 |
 | Binary | `C:\data\tacktixs\tools\engines\akimbo-0.8.0\akimbo-0.8.0-avx2.exe` |
 | Redistribution | MIT license permits redistribution. Binaries are stored locally under the data directory, **not** checked into the repository (ADR 0005). |
 

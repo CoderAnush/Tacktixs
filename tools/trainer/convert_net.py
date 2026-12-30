@@ -1,18 +1,19 @@
 """Wrap a bullet `quantised.bin` in the Tacktixs network header.
 
 bullet saves the weights in the order the trainer declares them (l0w, l0b, l1w, l1b), padded
-to a multiple of 64 bytes (with the text "bullet" repeated). The engine (`crates/engine/src/nnue.rs`) wants the same
-bytes behind a 16-byte header, with no padding:
+to a multiple of 64 bytes (with the text "bullet" repeated). The engine (`crates/engine/src/nnue.rs`)
+wants the same bytes behind a 24-byte header, with no padding:
 
-    "TACK", format version (2), input size (768), hidden size    -- four little-endian u32 values
-    feature weights   768 * hidden  i16, feature-major (hidden values per input)
-    feature biases    hidden        i16
-    output weights    2 * hidden    i16, side to move first
-    output bias       1             i16
+    "TACK", format version (3), input size (768), hidden size, output buckets, activation
+        -- activation is 0 for CReLU, 1 for SCReLU; all little-endian u32 values
+    feature weights   768 * hidden        i16, feature-major (hidden values per input)
+    feature biases    hidden              i16
+    output weights    buckets * 2 * hidden  i16, bucket-major, side to move first
+    output biases     buckets             i16
 
 Usage
 -----
-    python convert_net.py <quantised.bin> <out.nnue> [--hidden 256]
+    python convert_net.py <quantised.bin> <out.nnue> [--hidden 256] [--buckets 1] [--activation screlu]
 
 Prints the size and SHA-256 of the written file.
 """
@@ -25,15 +26,16 @@ import sys
 from pathlib import Path
 
 MAGIC = b"TACK"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
+ACTIVATIONS = {"crelu": 0, "screlu": 1}
 INPUT_SIZE = 768
 ALIGNMENT = 64
 # bullet pads with the text "bullet" repeated; other tools pad with zeros.
 PADDING_TEXT = b"bullet"
 
 
-def payload_bytes(hidden: int) -> int:
-    values = INPUT_SIZE * hidden + hidden + 2 * hidden + 1
+def payload_bytes(hidden: int, buckets: int = 1) -> int:
+    values = INPUT_SIZE * hidden + hidden + 2 * hidden * buckets + buckets
     return values * 2
 
 
@@ -43,9 +45,9 @@ def is_padding(extra: bytes) -> bool:
     return not any(extra) or extra == repeated
 
 
-def convert(quantised: bytes, hidden: int) -> bytes:
-    """The engine file for a bullet checkpoint, or ValueError if it does not fit `hidden`."""
-    need = payload_bytes(hidden)
+def convert(quantised: bytes, hidden: int, buckets: int = 1, activation: int = 1) -> bytes:
+    """The engine file for a bullet checkpoint, or ValueError if it does not fit the layout."""
+    need = payload_bytes(hidden, buckets)
     if len(quantised) < need:
         raise ValueError(f"{len(quantised)} bytes is too short for hidden size {hidden} ({need} needed)")
     extra = len(quantised) - need
@@ -56,7 +58,7 @@ def convert(quantised: bytes, hidden: int) -> bytes:
         )
     if not is_padding(quantised[need:]):
         raise ValueError("the bytes after the weights are not padding (zeros or repeated 'bullet')")
-    header = MAGIC + struct.pack("<III", FORMAT_VERSION, INPUT_SIZE, hidden)
+    header = MAGIC + struct.pack("<5I", FORMAT_VERSION, INPUT_SIZE, hidden, buckets, activation)
     return header + quantised[:need]
 
 
@@ -65,9 +67,12 @@ def main() -> None:
     ap.add_argument("quantised", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--buckets", type=int, default=1, help="output buckets")
+    ap.add_argument("--activation", choices=ACTIVATIONS, default="screlu")
     args = ap.parse_args()
     try:
-        data = convert(args.quantised.read_bytes(), args.hidden)
+        data = convert(args.quantised.read_bytes(), args.hidden, args.buckets,
+                       ACTIVATIONS[args.activation])
     except ValueError as error:
         sys.exit(f"error: {error}")
     args.out.write_bytes(data)
