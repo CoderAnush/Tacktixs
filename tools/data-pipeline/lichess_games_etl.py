@@ -14,7 +14,7 @@ Usage
 -----
     python lichess_games_etl.py <input> <out_dir> [--band-width 100] [--min-elo 800]
         [--max-elo 2800] [--speeds blitz,rapid,classical] [--min-plies 10]
-        [--shard-rows 200000] [--max-games N]
+        [--shard-rows 200000] [--max-games N] [--max-gap ELO]
 
 Requires: Python 3.10+, zstandard, pyarrow.
 """
@@ -81,6 +81,7 @@ class Config:
     min_plies: int = 10
     shard_rows: int = 200_000
     max_games: int | None = None
+    max_gap: int | None = None  # None: both players must share a band
 
 
 @dataclass
@@ -168,9 +169,16 @@ def classify(tags: dict[str, str], movetext: str, cfg: Config) -> tuple[dict | N
         white_elo, black_elo = int(tags["WhiteElo"]), int(tags["BlackElo"])
     except (KeyError, ValueError):
         return None, "missing_rating"
-    band = white_elo // cfg.band_width * cfg.band_width
-    if black_elo // cfg.band_width * cfg.band_width != band:
-        return None, "cross_band"
+    if cfg.max_gap is None:
+        band = white_elo // cfg.band_width * cfg.band_width
+        if black_elo // cfg.band_width * cfg.band_width != band:
+            return None, "cross_band"
+    else:
+        # Rating-gap games are kept, banded by the mean of the two ratings. For two players in
+        # one band the mean is in that band too, so same-band games get the same label as before.
+        if abs(white_elo - black_elo) > cfg.max_gap:
+            return None, "cross_band"
+        band = (white_elo + black_elo) // 2 // cfg.band_width * cfg.band_width
     if not cfg.min_elo <= band < cfg.max_elo:
         return None, "band_out_of_range"
     time_control = tags.get("TimeControl", "-")
@@ -327,6 +335,9 @@ def main() -> None:
     ap.add_argument("--min-plies", type=int, default=10)
     ap.add_argument("--shard-rows", type=int, default=200_000)
     ap.add_argument("--max-games", type=int)
+    ap.add_argument("--max-gap", type=int,
+                    help="keep games whose ratings differ by at most this much (banded by the mean); "
+                         "default: both players must share a band")
     args = ap.parse_args()
     cfg = Config(
         band_width=args.band_width,
@@ -336,6 +347,7 @@ def main() -> None:
         min_plies=args.min_plies,
         shard_rows=args.shard_rows,
         max_games=args.max_games,
+        max_gap=args.max_gap,
     )
     stats = run(args.input, args.out_dir, cfg)
     report = stats_report(stats, args.input)

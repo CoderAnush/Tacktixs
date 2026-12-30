@@ -154,6 +154,27 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(sum(stats.rows.values()), stats.games_kept)
             self.assertEqual(set(seen.values()), set(etl.SPLITS))
 
+    def test_a_rating_gap_limit_keeps_mismatched_games_and_bands_them_by_the_mean(self) -> None:
+        pgn = "".join([
+            game("same0001", white="1520", black="1580"),
+            game("gap0200", white="1520", black="1720"),
+            game("gap0500", white="1500", black="2000"),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "g.pgn"
+            src.write_text(pgn)
+            strict = etl.run(src, Path(tmp) / "strict", etl.Config())
+            loose = etl.run(src, Path(tmp) / "loose", etl.Config(max_gap=300))
+            self.assertEqual(strict.games_kept, 1)  # default: both players in one band
+            self.assertEqual(strict.rejected["cross_band"], 2)
+            self.assertEqual(loose.games_kept, 2)
+            self.assertEqual(loose.rejected["cross_band"], 1)  # the 500-point gap
+            rows = {r["game_id"]: r for p in (Path(tmp) / "loose").rglob("*.parquet")
+                    for r in pq.read_table(p).to_pylist()}
+            self.assertEqual(rows["gap0200"]["band"], 1600)  # mean 1620
+            self.assertEqual((rows["gap0200"]["white_elo"], rows["gap0200"]["black_elo"]), (1520, 1720))
+            self.assertEqual(rows["same0001"]["band"], 1500)  # unchanged for same-band games
+
     def test_a_folder_of_mirror_parquet_gives_the_same_result_as_the_pgn(self) -> None:
         """The Hugging Face mirror stores one game per row; the pipeline must not care."""
         import pyarrow as pa

@@ -126,6 +126,10 @@ A game is kept when all of these hold; every other game is counted under its rej
 - `Termination` is `Normal` or `Time forfeit`, `Result` is a decisive or drawn result;
 - at least `--min-plies` (10) plies.
 
+By default both players must share a band. `--max-gap ELO` keeps games whose ratings differ by at
+most that much instead, banded by the mean of the two (same-band games keep their old label); the
+opponent model (`tools/opponent`) uses `--max-gap 300` because it is conditioned on both ratings.
+
 ### Output
 
 `<out>/band=<elo>/split=<split>/part-NNNNN.parquet` (zstd), one row per game: `game_id`, `band`,
