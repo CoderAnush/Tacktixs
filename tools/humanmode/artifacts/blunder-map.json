@@ -1,0 +1,12 @@
+{
+  "coefficients": [
+    -0.8718632902329135,
+    0.8368827838503251,
+    -0.4869223289805201,
+    -0.061450391435014906
+  ],
+  "form": "sigmoid(c0 + c1*z + c2*r + c3*z*r), z = logit(raw), r = (elo - 1500) / 500",
+  "fitted_on": "19806 validation positions",
+  "tau": 0.2,
+  "label_depth": 6
+}

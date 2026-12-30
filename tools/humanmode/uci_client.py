@@ -1,0 +1,97 @@
+"""A small UCI client: the engine's score for every legal move of a position.
+
+It runs the Tacktixs engine as a separate process (the UCI boundary), asks for MultiPV equal to
+the number of legal moves and a fixed depth, and reads back the last completed depth, in which
+every legal move has its own line. Scores are centipawns from the side to move; forced mates
+become +-MATE_CP.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+
+import chess
+
+from practical import MATE_CP
+
+INFO = re.compile(r"^info depth (\d+)(?: multipv (\d+))? score (cp|mate) (-?\d+).* pv (\S+)")
+
+
+class Engine:
+    def __init__(self, path: str, depth: int = 6, eval_file: str | None = None,
+                 hash_mb: int = 16) -> None:
+        self.depth = depth
+        self.process = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self._send("uci")
+        self._read_until("uciok")
+        self._send(f"setoption name Hash value {hash_mb}")
+        if eval_file:
+            self._send(f"setoption name EvalFile value {eval_file}")
+        self._send("isready")
+        self._read_until("readyok")
+
+    def _send(self, line: str) -> None:
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
+    def _read_until(self, prefix: str) -> list[str]:
+        lines = []
+        while True:
+            line = self.process.stdout.readline()
+            if not line:
+                raise RuntimeError("the engine closed its output")
+            lines.append(line.rstrip("\n"))
+            if line.startswith(prefix):
+                return lines
+
+    def _search(self, fen: str, multipv: int, depth: int) -> dict[int, dict[str, int]]:
+        """Run a fixed-depth search; return {depth: {first move of the line: score}} from the mover's side."""
+        self._send("ucinewgame")
+        self._send(f"setoption name MultiPV value {multipv}")
+        self._send("isready")
+        self._read_until("readyok")
+        self._send(f"position fen {fen}")
+        self._send(f"go depth {depth}")
+        by_depth: dict[int, dict[str, int]] = {}
+        for line in self._read_until("bestmove"):
+            match = INFO.match(line)
+            if not match:
+                continue
+            at, _, kind, value, move = match.groups()
+            value = int(value)
+            cp = (MATE_CP if value > 0 else -MATE_CP) if kind == "mate" else max(-MATE_CP, min(MATE_CP, value))
+            by_depth.setdefault(int(at), {})[move] = cp
+        return by_depth
+
+    def score_all_moves(self, fen: str) -> dict[str, int]:
+        board = chess.Board(fen)
+        legal = {m.uci() for m in board.legal_moves}
+        if not legal:
+            return {}
+        if len(legal) == 1:
+            return {next(iter(legal)): self._score_forced_move(board)}
+        by_depth = self._search(fen, len(legal), self.depth)
+        complete = [d for d, scores in by_depth.items() if set(scores) == legal]
+        if not complete:
+            raise RuntimeError(f"no completed depth for {fen}")
+        return by_depth[max(complete)]
+
+    def _score_forced_move(self, board: chess.Board) -> int:
+        """The engine plays a lone legal move without searching, so score the position after it."""
+        board = board.copy()
+        board.push(next(iter(board.legal_moves)))
+        if board.is_checkmate():
+            return MATE_CP
+        if board.is_game_over():
+            return 0
+        by_depth = self._search(board.fen(), 1, max(1, self.depth - 1))
+        replies = by_depth[max(by_depth)]
+        return -next(iter(replies.values()))
+
+    def close(self) -> None:
+        try:
+            self._send("quit")
+            self.process.wait(timeout=5)
+        except Exception:
+            self.process.kill()
