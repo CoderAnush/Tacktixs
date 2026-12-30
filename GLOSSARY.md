@@ -25,5 +25,13 @@ A description, conditioned on the opponent's rating, of how a human opponent is 
 _Avoid_: Opponent AI, bot
 
 **Move difficulty**:
-How hard a move, and the line it begins, is for a player of a given rating to find and then play safely.
+How hard a move, and the line it begins, is for a player of a given rating to find and then play safely. It is the chance that the player either does not find the move (or another move as good) or blunders in the line it begins, so it is never lower than the move's **Blunder risk**.
 _Avoid_: Complexity, trickiness
+
+**Blunder**:
+A move that costs the mover a large share of their expected result compared with the best available move (in practice, at least a fifth of a point of expected score).
+_Avoid_: Mistake, inaccuracy (smaller errors are not blunders here)
+
+**Blunder risk**:
+How likely a player of a given rating is to play a **Blunder** on their next turn after a candidate move, given the replies the **Opponent model** expects. It is about the line the move begins, not about the move itself.
+_Avoid_: Danger, safety score
