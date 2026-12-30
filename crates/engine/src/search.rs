@@ -79,7 +79,7 @@ fn color_index(c: Color) -> usize {
 /// Mutable search state passed through the recursion.
 struct SearchState<'a> {
     position: &'a mut Position,
-    tt: &'a mut TranspositionTable,
+    tt: &'a TranspositionTable,
     net: Option<&'a Network>,
     nnue: Vec<NnueState>,
     stop: Arc<AtomicBool>,
@@ -184,7 +184,7 @@ impl SearchState<'_> {
 
 fn new_search_state<'a>(
     position: &'a mut Position,
-    tt: &'a mut TranspositionTable,
+    tt: &'a TranspositionTable,
     net: Option<&'a Network>,
     stop: Arc<AtomicBool>,
     start: Instant,
@@ -224,14 +224,16 @@ type InfoCallback = dyn Fn(&str) + Send;
 /// Run the search. `stop` is set by another thread to interrupt.
 /// `info_fn` is called with UCI info strings to send to the GUI.
 /// `multi_pv` is the number of principal variations to report (1 = normal).
+#[allow(clippy::too_many_arguments)]
 pub fn search(
     position: &mut Position,
     limits: &Limits,
     stop: Arc<AtomicBool>,
-    tt: &mut TranspositionTable,
+    tt: &TranspositionTable,
     info_fn: &InfoCallback,
     multi_pv: usize,
     net: Option<&Network>,
+    num_threads: usize,
 ) -> SearchResult {
     let moves = legal_moves(position);
     if moves.is_empty() {
@@ -251,9 +253,95 @@ pub fn search(
 
     tt.new_search();
 
-    let mut state = new_search_state(position, tt, net, stop, start, time_limit, limits.nodes);
+    let root = Root {
+        first_move: moves[0],
+        num_pvs,
+        max_depth,
+        time_limit,
+        node_limit: limits.nodes,
+        start,
+    };
 
-    let mut best_move = moves[0];
+    // Scoped threads let helpers borrow the shared table and network.
+    std::thread::scope(|scope| {
+        for id in 1..num_threads.max(1) {
+            let mut helper_position = position.clone();
+            let helper_stop = Arc::clone(&stop);
+            let root = &root;
+            std::thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, move || {
+                    helper_search(&mut helper_position, tt, net, helper_stop, root, id);
+                })
+                .expect("spawn helper thread");
+        }
+
+        let result = main_search(position, tt, net, Arc::clone(&stop), &root, info_fn);
+        // Helpers only exist to feed the table: release them as soon as the answer is known.
+        stop.store(true, Ordering::Relaxed);
+        result
+    })
+}
+
+/// Parameters of one root search, shared by the main thread and its helpers.
+struct Root {
+    first_move: Move,
+    num_pvs: usize,
+    max_depth: i32,
+    time_limit: Option<Duration>,
+    node_limit: Option<u64>,
+    start: Instant,
+}
+
+/// A Lazy SMP helper: iterative deepening with no output. Odd-numbered helpers search one ply
+/// deeper than their iteration so the threads do not all walk the same tree.
+fn helper_search(
+    position: &mut Position,
+    tt: &TranspositionTable,
+    net: Option<&Network>,
+    stop: Arc<AtomicBool>,
+    root: &Root,
+    thread_id: usize,
+) {
+    let mut state = new_search_state(position, tt, net, stop, root.start, root.time_limit, None);
+    let skew = (thread_id % 2) as i32;
+    for depth in 1..=root.max_depth {
+        let depth = (depth + skew).min(root.max_depth);
+        alpha_beta(
+            &mut state,
+            depth,
+            -MATE_SCORE,
+            MATE_SCORE,
+            0,
+            true,
+            NULL_MOVE,
+        );
+        if state.aborted {
+            break;
+        }
+    }
+}
+
+/// The main thread: iterative deepening with aspiration windows, MultiPV and info output.
+fn main_search(
+    position: &mut Position,
+    tt: &TranspositionTable,
+    net: Option<&Network>,
+    stop: Arc<AtomicBool>,
+    root: &Root,
+    info_fn: &InfoCallback,
+) -> SearchResult {
+    let Root {
+        first_move,
+        num_pvs,
+        max_depth,
+        time_limit,
+        node_limit,
+        start,
+    } = *root;
+    let mut state = new_search_state(position, tt, net, stop, start, time_limit, node_limit);
+
+    let mut best_move = first_move;
     let mut prev_scores = vec![0i32; num_pvs];
 
     'depth: for depth in 1..=max_depth {
@@ -882,7 +970,8 @@ pub fn extract_pv_safe(
 }
 
 /// Run a bench: search a set of positions to a fixed depth and return total nodes.
-pub fn bench(tt: &mut TranspositionTable) -> u64 {
+/// Always single-threaded, so the node count is reproducible.
+pub fn bench(tt: &TranspositionTable) -> u64 {
     const POSITIONS: &[&str] = &[
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",

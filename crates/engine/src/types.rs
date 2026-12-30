@@ -149,6 +149,15 @@ impl Move {
     pub const fn to(self) -> Square {
         Square((self.0 >> 6 & 63) as u8)
     }
+
+    /// The packed 16 bits, for storage in the transposition table.
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    pub const fn from_bits(bits: u16) -> Move {
+        Move(bits)
+    }
 }
 
 impl fmt::Display for Move {
