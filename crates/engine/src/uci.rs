@@ -1,4 +1,4 @@
-//! The UCI protocol: commands in, replies out.
+﻿//! The UCI protocol: commands in, replies out.
 
 use crate::fen;
 use crate::movegen::legal_moves;
@@ -15,6 +15,9 @@ use std::thread;
 
 const NAME: &str = concat!("Tacktixs ", env!("CARGO_PKG_VERSION"));
 const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
+
+/// Upper bound for the Threads option.
+const MAX_THREADS: u32 = 64;
 
 /// UCI options stored by the engine.
 struct Options {
@@ -92,7 +95,10 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "id name {NAME}")?;
                 writeln!(out, "id author {AUTHOR}")?;
                 writeln!(out, "option name Hash type spin default 16 min 1 max 1024")?;
-                writeln!(out, "option name Threads type spin default 1 min 1 max 1")?;
+                writeln!(
+                    out,
+                    "option name Threads type spin default 1 min 1 max {MAX_THREADS}"
+                )?;
                 writeln!(out, "option name MultiPV type spin default 1 min 1 max 500")?;
                 writeln!(out, "option name EvalFile type string default <empty>")?;
                 writeln!(out, "uciok")?;
@@ -156,12 +162,13 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                             let stop_clone = Arc::clone(&stop);
 
                             // Take the TT out for the search thread.
-                            let mut search_tt = tt
+                            let search_tt = tt
                                 .take()
                                 .unwrap_or_else(|| TranspositionTable::new(options.hash as usize));
 
                             let multi_pv = options.multi_pv as usize;
                             let net_clone = network.clone();
+                            let num_threads = options.threads as usize;
                             let (tx, rx) = mpsc::channel();
 
                             let handle = thread::Builder::new()
@@ -172,12 +179,13 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                                         &mut pos_clone,
                                         &limits,
                                         stop_clone,
-                                        &mut search_tt,
+                                        &search_tt,
                                         &move |info: &str| {
                                             let _ = info_tx.send(SearchMsg::Info(info.to_owned()));
                                         },
                                         multi_pv,
                                         net_clone.as_deref(),
+                                        num_threads,
                                     );
                                     let bestmove = match result.best_move {
                                         Some(m) => format!("bestmove {m}"),
@@ -274,7 +282,7 @@ fn parse_setoption(words: &[&str], options: &mut Options) {
         }
         "Threads" => {
             if let Ok(v) = value.parse::<u32>() {
-                options.threads = v.clamp(1, 1);
+                options.threads = v.clamp(1, MAX_THREADS);
             }
         }
         "MultiPV" => {
