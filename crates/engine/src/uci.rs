@@ -2,6 +2,7 @@
 
 use crate::fen;
 use crate::movegen::legal_moves;
+use crate::nnue::Network;
 use crate::perft::divide;
 use crate::position::Position;
 use crate::search::{self, Limits};
@@ -20,6 +21,7 @@ struct Options {
     hash: u32,
     threads: u32,
     multi_pv: u32,
+    eval_file: String,
 }
 
 impl Options {
@@ -28,6 +30,7 @@ impl Options {
             hash: 16,
             threads: 1,
             multi_pv: 1,
+            eval_file: String::new(),
         }
     }
 }
@@ -74,6 +77,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let mut running: Option<RunningSearch> = None;
     let mut tt: Option<TranspositionTable> = Some(TranspositionTable::new(options.hash as usize));
+    let mut network: Option<Arc<Network>> = None;
 
     loop {
         raw.clear();
@@ -90,6 +94,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                 writeln!(out, "option name Hash type spin default 16 min 1 max 1024")?;
                 writeln!(out, "option name Threads type spin default 1 min 1 max 1")?;
                 writeln!(out, "option name MultiPV type spin default 1 min 1 max 500")?;
+                writeln!(out, "option name EvalFile type string default <empty>")?;
                 writeln!(out, "uciok")?;
             }
             Some("isready") => writeln!(out, "readyok")?,
@@ -99,7 +104,11 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                     tt = Some(returned_tt);
                 }
                 let old_hash = options.hash;
+                let old_eval_file = options.eval_file.clone();
                 parse_setoption(&words, &mut options);
+                if options.eval_file != old_eval_file {
+                    network = load_network(&options.eval_file, &mut out)?;
+                }
                 if options.hash != old_hash
                     && let Some(ref mut t) = tt
                 {
@@ -152,6 +161,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                                 .unwrap_or_else(|| TranspositionTable::new(options.hash as usize));
 
                             let multi_pv = options.multi_pv as usize;
+                            let net_clone = network.clone();
                             let (tx, rx) = mpsc::channel();
 
                             let handle = thread::Builder::new()
@@ -167,6 +177,7 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
                                             let _ = info_tx.send(SearchMsg::Info(info.to_owned()));
                                         },
                                         multi_pv,
+                                        net_clone.as_deref(),
                                     );
                                     let bestmove = match result.best_move {
                                         Some(m) => format!("bestmove {m}"),
@@ -226,6 +237,23 @@ pub fn run(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
     }
 }
 
+/// Load the network named by `EvalFile`; an empty path or a bad file falls back to the handcrafted evaluation.
+fn load_network(path: &str, out: &mut impl Write) -> io::Result<Option<Arc<Network>>> {
+    if path.is_empty() {
+        return Ok(None);
+    }
+    match Network::load(std::path::Path::new(path)) {
+        Ok(net) => {
+            writeln!(out, "info string loaded network {path}")?;
+            Ok(Some(Arc::new(net)))
+        }
+        Err(error) => {
+            writeln!(out, "info string cannot load network: {error}")?;
+            Ok(None)
+        }
+    }
+}
+
 /// Parse `setoption name <name> value <value>`.
 fn parse_setoption(words: &[&str], options: &mut Options) {
     let name_pos = words.iter().position(|&w| w == "name");
@@ -253,6 +281,13 @@ fn parse_setoption(words: &[&str], options: &mut Options) {
             if let Ok(v) = value.parse::<u32>() {
                 options.multi_pv = v.clamp(1, 500);
             }
+        }
+        "EvalFile" => {
+            options.eval_file = if value == "<empty>" {
+                String::new()
+            } else {
+                value
+            };
         }
         _ => {}
     }

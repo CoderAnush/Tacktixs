@@ -3,6 +3,7 @@ mod eval;
 mod fen;
 mod magic;
 mod movegen;
+mod nnue;
 mod perft;
 mod position;
 mod search;
