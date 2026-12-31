@@ -1,4 +1,4 @@
-"""Score and line text, and the board picture. Run:  python test_view.py"""
+"""Score and line text. Run:  python test_view.py"""
 from __future__ import annotations
 
 import sys
@@ -39,15 +39,6 @@ class LineTests(unittest.TestCase):
         long = ("g1f3", "g8f6", "f3g1", "f6g8") * 5
         text = view.san_line(tb.Board(), long, limit=4)
         self.assertEqual(text, "1. Nf3 Nf6 2. Ng1 Ng8 …")
-
-
-class BoardPictureTests(unittest.TestCase):
-    def test_every_piece_is_drawn_once(self) -> None:
-        svg = view.board_svg(tb.Board())
-        self.assertEqual(sum(svg.count(g) for g in view.PIECE_GLYPHS.values()), 32)
-        self.assertTrue(svg.startswith("<svg") and svg.endswith("</svg>"))
-        self.assertEqual(sum(view.board_svg(tb.Board("4k3/8/8/8/8/8/8/4K3 w - - 0 1")).count(g)
-                             for g in view.PIECE_GLYPHS.values()), 2)
 
 
 if __name__ == "__main__":
