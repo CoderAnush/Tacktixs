@@ -39,3 +39,15 @@ _Avoid_: Mistake, inaccuracy (smaller errors are not blunders here)
 **Blunder risk**:
 How likely a player of a given rating is to play a **Blunder** on their next turn after a candidate move, given the replies the **Opponent model** expects. It is about the line the move begins, not about the move itself.
 _Avoid_: Danger, safety score
+
+**Analysis board**:
+The frontend's one page: a board on which the user reaches a position, by moving pieces (**Play moves**) or by placing them (**Set up position**), and sees **Engine Mode**'s and **Human Mode**'s answers for it side by side. It is for study and analysis only.
+_Avoid_: Game screen, play screen (it does not play against the user), live assistant
+
+**Set up position**:
+Putting pieces on the **Analysis board** freely, or loading a position from text or a file, to study a position that did not arise from the moves played so far.
+_Avoid_: Edit mode, import (importing from a live game site is not offered)
+
+**Play moves**:
+Moving pieces on the **Analysis board** by legal moves only, from the current position, with take-back and reset.
+_Avoid_: Play mode (the user is not playing a game against Tacktixs)
