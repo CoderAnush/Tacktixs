@@ -9,7 +9,11 @@ import io
 import json
 import unittest
 
-import chess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import tboard as tb  # noqa: E402
 
 import assessor
 import recommend as rec
@@ -19,7 +23,7 @@ from test_assessor import FakeEngine, FakePredictor, scenario
 def make_assessor(**kwargs):
     root, engine, model = scenario()
     # a real model gives every legal move a probability; complete the recorded root distribution
-    model.table[root.fen()] = {**{m.uci(): 0.0 for m in root.legal_moves}, **model.table[root.fen()]}
+    model.table[root.fen()] = {**{m.uci(): 0.0 for m in root.legal_moves()}, **model.table[root.fen()]}
     return root, assessor.Assessor(engine, model, reply_mass=0.9, **kwargs), model
 
 
@@ -40,7 +44,7 @@ class RankingTests(unittest.TestCase):
         for name in ("move", "san", "engine_cp", "engine_expected_score", "practical_score",
                      "blunder_risk", "difficulty", "play_probability"):
             self.assertTrue(hasattr(best, name), name)
-        self.assertEqual(chess.Board().san(chess.Move.from_uci(best.move)), best.san)
+        self.assertEqual(tb.Board().san(tb.Move.from_uci(best.move)), best.san)
         self.assertTrue(0.0 <= best.blunder_risk <= 1.0 and 0.0 <= best.difficulty <= 1.0)
 
     def test_it_accepts_a_board_as_well_as_a_fen(self) -> None:
@@ -65,9 +69,9 @@ class InvalidInputTests(unittest.TestCase):
             rec.recommend("this is not a position", 1500, 1500, assessor=self.a)
 
     def test_an_impossible_position_names_what_is_wrong_with_it(self) -> None:
-        with self.assertRaisesRegex(rec.InvalidPosition, "MISSING_KING: a side has no king"):
+        with self.assertRaisesRegex(rec.InvalidPosition, "White has no king"):
             rec.recommend("8/8/8/8/8/8/8/4k3 w - - 0 1", 1500, 1500, assessor=self.a)
-        with self.assertRaisesRegex(rec.InvalidPosition, "OPPOSITE_CHECK: the side that is not to move is in check"):
+        with self.assertRaisesRegex(rec.InvalidPosition, "The side not to move is in check"):
             rec.recommend("4k3/8/8/8/8/8/4q3/4K2R b K - 0 1", 1500, 1500, assessor=self.a)
 
     def test_a_finished_game_has_nothing_to_recommend(self) -> None:
@@ -80,9 +84,9 @@ class InvalidInputTests(unittest.TestCase):
     def test_bad_ratings_and_time_controls_are_refused(self) -> None:
         for bad in ("1500", -1, None):
             with self.assertRaises(ValueError):
-                rec.recommend(chess.STARTING_FEN, bad, 1500, assessor=self.a)
+                rec.recommend(tb.STARTING_FEN, bad, 1500, assessor=self.a)
         with self.assertRaisesRegex(ValueError, "time control"):
-            rec.recommend(chess.STARTING_FEN, 1500, 1500, "fast", assessor=self.a)
+            rec.recommend(tb.STARTING_FEN, 1500, 1500, "fast", assessor=self.a)
 
     def test_no_engine_call_is_made_for_a_rejected_position(self) -> None:
         root, engine, model = scenario()
@@ -129,17 +133,17 @@ class CommandLineTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_json_output_has_the_same_content_as_the_function(self) -> None:
-        code, out, _ = self.run_cli("--fen", chess.STARTING_FEN, "--my-rating", "1500",
+        code, out, _ = self.run_cli("--fen", tb.STARTING_FEN, "--my-rating", "1500",
                                     "--opponent-rating", "1700", "--candidates", "2", "--json")
         self.assertEqual(code, 0)
         data = json.loads(out)
         root, a, _ = make_assessor()
-        expected = rec.recommend(chess.STARTING_FEN, 1500, 1700, assessor=a, candidates=2)
+        expected = rec.recommend(tb.STARTING_FEN, 1500, 1700, assessor=a, candidates=2)
         self.assertEqual([c["move"] for c in data["candidates"]], [c.move for c in expected.candidates])
         self.assertEqual(data["scale"], "lichess")
 
     def test_the_text_output_is_a_table_that_states_the_scale(self) -> None:
-        code, out, _ = self.run_cli("--fen", chess.STARTING_FEN, "--my-rating", "1500",
+        code, out, _ = self.run_cli("--fen", tb.STARTING_FEN, "--my-rating", "1500",
                                     "--opponent-rating", "1700", "--candidates", "2")
         self.assertEqual(code, 0)
         self.assertIn("Lichess", out)

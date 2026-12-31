@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import re
 import subprocess
-
-import chess
+import sys
+from pathlib import Path
 
 from practical import MATE_CP
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import tboard as tb  # noqa: E402  (the clean-room board; python-chess is not used at run time)
 
 INFO = re.compile(r"^info depth (\d+)(?: multipv (\d+))? score (cp|mate) (-?\d+).* pv (\S+)")
 
@@ -65,8 +68,8 @@ class Engine:
         return by_depth
 
     def score_all_moves(self, fen: str) -> dict[str, int]:
-        board = chess.Board(fen)
-        legal = {m.uci() for m in board.legal_moves}
+        board = tb.Board(fen)
+        legal = {m.uci() for m in board.legal_moves()}
         if not legal:
             return {}
         if len(legal) == 1:
@@ -79,8 +82,8 @@ class Engine:
 
     def best_move(self, fen: str) -> tuple[str, int]:
         """The engine's choice at the configured depth and its score (centipawns, mover's side)."""
-        board = chess.Board(fen)
-        legal = list(board.legal_moves)
+        board = tb.Board(fen)
+        legal = board.legal_moves()
         if not legal:
             raise ValueError(f"no legal moves in {fen}")
         if len(legal) == 1:
@@ -89,10 +92,10 @@ class Engine:
         move, cp = next(iter(by_depth[max(by_depth)].items()))
         return move, cp
 
-    def _score_forced_move(self, board: chess.Board) -> int:
+    def _score_forced_move(self, board) -> int:
         """The engine plays a lone legal move without searching, so score the position after it."""
         board = board.copy()
-        board.push(next(iter(board.legal_moves)))
+        board.push(board.legal_moves()[0])
         if board.is_checkmate():
             return MATE_CP
         if board.is_game_over():

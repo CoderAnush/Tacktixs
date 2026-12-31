@@ -8,7 +8,8 @@ import sys
 import unittest
 from pathlib import Path
 
-import chess
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import tboard as tb  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "opponent"))
 import model as mdl  # noqa: E402
@@ -17,7 +18,7 @@ import assessor  # noqa: E402
 import practical as pr  # noqa: E402
 import predictor  # noqa: E402
 
-AFTER_E4 = chess.Board()
+AFTER_E4 = tb.Board()
 AFTER_E4.push_san("e4")
 AFTER_E4_E5 = AFTER_E4.copy()
 AFTER_E4_E5.push_san("e5")
@@ -34,7 +35,7 @@ class FakeEngine:
 
     def score_all_moves(self, fen: str) -> dict[str, int]:
         self.asked.append(fen)
-        scores = {m.uci(): 0 for m in chess.Board(fen).legal_moves}
+        scores = {m.uci(): 0 for m in tb.Board(fen).legal_moves()}
         scores.update(self.overrides.get(fen, {}))
         return scores
 
@@ -46,16 +47,16 @@ class FakePredictor:
         self.table = table
         self.calls: list[tuple[str, int, int]] = []
 
-    def probabilities(self, board: chess.Board, mover_elo: int, opp_elo: int) -> dict[str, float]:
+    def probabilities(self, board: tb.Board, mover_elo: int, opp_elo: int) -> dict[str, float]:
         self.calls.append((board.fen(), mover_elo, opp_elo))
         if board.fen() in self.table:
             return self.table[board.fen()]
-        legal = [m.uci() for m in board.legal_moves]
+        legal = [m.uci() for m in board.legal_moves()]
         return {m: 1 / len(legal) for m in legal}
 
 
 def scenario():
-    root = chess.Board()
+    root = tb.Board()
     engine = FakeEngine({
         root.fen(): {"e2e4": 30, "d2d4": 25, "g1f3": -400},
         AFTER_E4_E5.fen(): {"e1e2": -400},  # Ke2 loses 0.41 of expected score
@@ -119,7 +120,7 @@ class AssessorTests(unittest.TestCase):
         self.assertEqual([c.move for c in out], ["e2e4", "d2d4"])
 
     def test_a_move_that_ends_the_game_has_no_line_to_go_wrong_in(self) -> None:
-        board = chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")
+        board = tb.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")
         engine = FakeEngine({board.fen(): {"a1a8": pr.MATE_CP}})
         mate = assessor.Assessor(engine, FakePredictor({})).assess(board, 1500, 1500, moves=["a1a8"])[0]
         self.assertEqual(mate.blunder_risk, 0.0)
@@ -143,12 +144,12 @@ class PracticalScoreTests(unittest.TestCase):
         self.assertAlmostEqual(e4.practical_score, (0.6 * after_e5 + 0.3 * 0.5) / 0.9, places=3)
 
     def test_a_move_that_mates_scores_one_and_one_that_allows_mate_scores_zero(self) -> None:
-        mating = chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")
+        mating = tb.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")
         engine = FakeEngine({mating.fen(): {"a1a8": pr.MATE_CP}})
         mate = assessor.Assessor(engine, FakePredictor({})).assess(mating, 1500, 1500, moves=["a1a8"])[0]
         self.assertEqual(mate.practical_score, 1.0)
 
-        before = chess.Board()
+        before = tb.Board()
         before.push_san("f3")
         before.push_san("e5")
         after_g4 = before.copy()
@@ -158,7 +159,7 @@ class PracticalScoreTests(unittest.TestCase):
         self.assertEqual(blunder.practical_score, 0.0)
 
     def test_a_move_that_stalemates_scores_a_half(self) -> None:
-        board = chess.Board("7k/8/5QK1/8/8/8/8/8 w - - 0 1")
+        board = tb.Board("7k/8/5QK1/8/8/8/8/8 w - - 0 1")
         out = assessor.Assessor(FakeEngine({}), FakePredictor({})).assess(board, 1500, 1500, moves=["f6f7"])[0]
         self.assertEqual(out.practical_score, 0.5)
 
@@ -173,8 +174,8 @@ class DefaultCostTests(unittest.TestCase):
 
 class CandidateSelectionTests(unittest.TestCase):
     def test_moves_much_worse_than_the_best_are_not_candidates(self) -> None:
-        root = chess.Board()
-        scores = {m.uci(): -400 for m in root.legal_moves}
+        root = tb.Board()
+        scores = {m.uci(): -400 for m in root.legal_moves()}
         scores.update({"e2e4": 30, "d2d4": 25, "g1f3": -20})  # 0.543, 0.536, 0.471
         engine = FakeEngine({root.fen(): scores})
         out = assessor.Assessor(engine, FakePredictor({})).assess(root, 1500, 1500, top=10, max_loss=0.10)
@@ -190,22 +191,22 @@ class PredictorTests(unittest.TestCase):
 
     def test_probabilities_cover_exactly_the_legal_moves_and_sum_to_one(self) -> None:
         net = self.build()
-        for board in (chess.Board(), AFTER_E4, chess.Board("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1")):
+        for board in (tb.Board(), AFTER_E4, tb.Board("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1")):
             probs = net.probabilities(board, 1500, 1500)
-            self.assertEqual(set(probs), {m.uci() for m in board.legal_moves}, board.fen())
+            self.assertEqual(set(probs), {m.uci() for m in board.legal_moves()}, board.fen())
             self.assertAlmostEqual(sum(probs.values()), 1.0, places=5)
 
     def test_a_colder_temperature_makes_the_likeliest_move_more_likely(self) -> None:
         base = self.build()
         cold = predictor.OpponentPredictor(base.model, {"overall": 0.5, "bands": {}})
-        board = chess.Board()
+        board = tb.Board()
         self.assertGreater(max(cold.probabilities(board, 1500, 1500).values()),
                            max(base.probabilities(board, 1500, 1500).values()))
 
     def test_the_band_temperature_is_used_for_the_movers_rating(self) -> None:
         base = self.build()
         warm = predictor.OpponentPredictor(base.model, {"overall": 1.0, "bands": {"1500": 3.0}})
-        board = chess.Board()
+        board = tb.Board()
         self.assertLess(max(warm.probabilities(board, 1520, 1500).values()),
                         max(base.probabilities(board, 1520, 1500).values()))
         self.assertAlmostEqual(max(warm.probabilities(board, 1220, 1500).values()),

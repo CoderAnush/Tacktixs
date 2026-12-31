@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
-import chess
-
 import recommend as rec
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import tboard as tb  # noqa: E402  (the clean-room board; python-chess is not used at run time)
 
 NAME = "Tacktixs Human Mode 0.1.0"
 AUTHOR = "the Tacktixs authors"
@@ -57,7 +59,7 @@ class Session:
         self.out, self.factory = out, factory
         self.lock = threading.Lock()
         self.options = {name: default for name, _, default, _ in OPTIONS}
-        self.board: chess.Board | None = chess.Board()
+        self.board: tb.Board | None = tb.Board()
         self.position_error = ""
         self.assessor = None
         self.assessor_key = None
@@ -113,10 +115,10 @@ class Session:
         self.position_error = ""
         try:
             if words[:1] == ["startpos"]:
-                board, moves = chess.Board(), words[2:] if words[1:2] == ["moves"] else []
+                board, moves = tb.Board(), words[2:] if words[1:2] == ["moves"] else []
             elif words[:1] == ["fen"]:
                 at = words.index("moves") if "moves" in words else len(words)
-                board, moves = chess.Board(" ".join(words[1:at])), words[at + 1:]
+                board, moves = tb.Board.lenient(" ".join(words[1:at])), words[at + 1:]
             else:
                 raise ValueError(f"cannot read the position {rest!r}")
         except ValueError as exc:
@@ -188,7 +190,7 @@ def run(stdin, stdout, factory=real_factory) -> None:
             elif command == "setoption":
                 session.setoption(rest)
             elif command == "ucinewgame":
-                session.board, session.position_error = chess.Board(), ""
+                session.board, session.position_error = tb.Board(), ""
             elif command == "position":
                 session.position(rest)
             elif command == "go":

@@ -30,26 +30,16 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-import chess
-
 import ratings
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import tboard as tb  # noqa: E402  (the clean-room board; python-chess is not used at run time)
+
 
 FITTED_RANGE = (800, 2600)  # rating range the models saw in training
 TIME_CONTROL = re.compile(r"^(\d+)(?:\+(\d+))?$")
 ARTIFACTS = Path(__file__).resolve().parent / "artifacts"
 
-
-PROBLEMS = {  # python-chess's position status flags, in plain words
-    "EMPTY_BOARD": "the board is empty",
-    "MISSING_KING": "a side has no king",
-    "TOO_MANY_KINGS": "a side has more than one king",
-    "PAWNS_ON_BACKRANK": "a pawn is on the first or last rank",
-    "INVALID_CASTLING_RIGHTS": "castling rights do not match the king and rook squares",
-    "INVALID_EP_SQUARE": "the en passant square is impossible",
-    "OPPOSITE_CHECK": "the side that is not to move is in check",
-    "IMPOSSIBLE_CHECK": "the check could not have arisen in a real game",
-    "TOO_MUCH_MATERIAL": "a side has more pieces or pawns than is possible",
-}
 
 
 class InvalidPosition(ValueError):
@@ -83,20 +73,18 @@ class Recommendations:
         return asdict(self)
 
 
-def parse_position(position) -> chess.Board:
-    if isinstance(position, chess.Board):
+def parse_position(position) -> "tb.Board":
+    if isinstance(position, tb.Board):
         board = position.copy()
     else:
         try:
-            board = chess.Board(str(position))
-        except ValueError as error:
+            board = tb.Board.lenient(str(position))
+        except tb.InvalidFen as error:
             raise InvalidPosition(f"{str(position)!r} is not a valid FEN: {error}") from None
-    status = board.status()
-    if status != chess.STATUS_VALID:
-        problems = "; ".join(f"{s.name}: {PROBLEMS[s.name]}" if s.name in PROBLEMS else s.name
-                             for s in chess.Status if s.value and s.value & (s.value - 1) == 0 and status & s)
-        raise InvalidPosition(f"the position is not a legal chess position ({problems})")
-    if board.is_game_over():
+    problems = board.problems()
+    if problems:
+        raise InvalidPosition("the position is not a legal chess position (" + " ".join(problems) + ")")
+    if board.outcome() is not None:
         reason = ("checkmate" if board.is_checkmate() else "stalemate" if board.is_stalemate()
                   else "a drawn position (insufficient material or a draw rule)")
         raise InvalidPosition(f"the game is over ({reason}); there is no move to recommend")
@@ -131,7 +119,7 @@ def recommend(position, my_rating, opponent_rating, time_control=None, *, assess
     assessed = assessor.assess(board, mine.rating, theirs.rating, top=candidates, max_loss=max_loss)
     for c in sorted(assessed, key=lambda c: -c.practical_score):
         out.candidates.append(Recommendation(
-            c.move, board.san(chess.Move.from_uci(c.move)), c.cp, c.expected_score, c.practical_score,
+            c.move, board.san(tb.Move.from_uci(c.move)), c.cp, c.expected_score, c.practical_score,
             c.play_probability, c.blunder_risk, c.difficulty))
     return out
 

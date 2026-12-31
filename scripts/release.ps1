@@ -10,7 +10,8 @@
       tacktixs.exe          Engine Mode (UCI)
       LICENSE, README.md, RELEASE-NOTES.md, docs\strength.md, docs\data-licences.md,
       docs\preregistration-human-mode.md
-      humanmode\            Human Mode (Python, UCI front-end uci_front.py) and its small result files
+      humanmode\            Human Mode run-time Python (UCI front-end uci_front.py) and its two fitted files
+      board\, opponent\    the clean-room board and the opponent-model modules it uses
       humanmode.cmd         launcher for the front-end
       SHA256SUMS.txt        hashes of every file above
 
@@ -77,12 +78,17 @@ Copy-Item $exe $stage
 foreach ($f in "LICENSE", "README.md", "RELEASE-NOTES.md") { Copy-Item $f $stage }
 foreach ($f in "strength.md", "data-licences.md", "preregistration-human-mode.md") { Copy-Item "docs\$f" "$stage\docs" }
 
-# Human Mode: the Python files (without tests), the two modules it takes from the opponent-model tools, results
-$hm = Get-ChildItem tools\humanmode\*.py | Where-Object { $_.Name -notlike "test_*" }
-Copy-Item $hm "$stage\humanmode"
-New-Item -ItemType Directory -Force "$stage\opponent" | Out-Null
+# Human Mode at run time: exactly the modules the UCI front-end needs, the clean-room board and the two modules it takes
+# from the opponent-model tools, and the two small fitted files. The training, data and measuring tools are not shipped:
+# several of them import python-chess (GPL-3.0), and ADR 0004 / ADR 0006 keep that out of the package.
+$runtime = "assessor", "blunder_map", "practical", "predictor", "ratings", "recommend", "uci_client", "uci_front"
+foreach ($m in $runtime) { Copy-Item "tools\humanmode\$m.py" "$stage\humanmode" }
+New-Item -ItemType Directory -Force "$stage\opponent", "$stage\board", "$stage\humanmode\artifacts" | Out-Null
 Copy-Item tools\opponent\model.py, tools\opponent\encoding.py "$stage\opponent"
-Copy-Item -Recurse tools\humanmode\artifacts "$stage\humanmode\artifacts"
+Copy-Item tools\board\tboard.py "$stage\board"
+foreach ($f in "calibration.json", "blunder-map.json") { Copy-Item "tools\humanmode\artifacts\$f" "$stage\humanmode\artifacts" }
+$gpl = Get-ChildItem $stage -Recurse -Filter *.py | Select-String -Pattern '^\s*(import|from)\s+chess\b'
+if ($gpl) { Write-Error ("the package would import python-chess (GPL-3.0): " + (($gpl | ForEach-Object { $_.Path }) -join ", ")); exit 1 }
 Set-Content "$stage\humanmode.cmd" "@echo off`r`npython `"%~dp0humanmode\uci_front.py`" %*" -Encoding ascii
 if ($Net) { Copy-Item $Net "$stage\net1.nnue" }
 if ($Model) { Copy-Item $Model "$stage\opponent-model.pt" }

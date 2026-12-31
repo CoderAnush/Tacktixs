@@ -2,8 +2,12 @@
 
 Everything is from the side to move's point of view: when Black is to move the board is mirrored
 top to bottom and the colours are swapped, so "own" pieces always start on ranks 1 and 2 and a
-move such as e2e4 and its Black counterpart e7e5 share one index. python-chess is used here (it is
-GPL, so it stays in the training and data tooling and never ships with the engine).
+move such as e2e4 and its Black counterpart e7e5 share one index.
+
+This module imports no chess library. It works on any board that offers the small interface the clean-room
+`tboard.Board` and python-chess's `chess.Board` have in common (`turn`, `piece_map()`, the castling-rights
+methods, `ep_square`, `has_legal_en_passant()`, legal moves), so Human Mode ships without python-chess (ADR 0006)
+while the training and data tools can keep feeding it python-chess boards.
 
 Move vocabulary, VOCAB = 4168 classes:
   0 .. 4095   from_square * 64 + to_square (queen promotions share the plain from-to index,
@@ -13,31 +17,39 @@ Move vocabulary, VOCAB = 4168 classes:
 """
 from __future__ import annotations
 
-import chess
 import numpy as np
 
-UNDERPROMOTIONS = (chess.KNIGHT, chess.BISHOP, chess.ROOK)
+# Piece numbering shared by tboard and python-chess: pawn 1, knight 2, bishop 3, rook 4, queen 5, king 6.
+KNIGHT, BISHOP, ROOK, QUEEN = 2, 3, 4, 5
+UNDERPROMOTIONS = (KNIGHT, BISHOP, ROOK)
 VOCAB = 4096 + len(UNDERPROMOTIONS) * 8 * 3
+WHITE, BLACK = True, False
 
 
-def move_index(move: chess.Move, black_to_move: bool) -> int:
+def legal_moves(board) -> list:
+    """The legal moves of either kind of board (tboard offers a method, python-chess a property)."""
+    moves = board.legal_moves
+    return list(moves() if callable(moves) else moves)
+
+
+def move_index(move, black_to_move: bool) -> int:
     start, end = move.from_square, move.to_square
     if black_to_move:
         start, end = start ^ 56, end ^ 56
-    if move.promotion and move.promotion != chess.QUEEN:
+    if move.promotion and move.promotion != QUEEN:
         piece = UNDERPROMOTIONS.index(move.promotion)
-        file = chess.square_file(start)
-        step = chess.square_file(end) - file + 1
+        file = start & 7
+        step = (end & 7) - file + 1
         return 4096 + (piece * 8 + file) * 3 + step
     return start * 64 + end
 
 
-def legal_move_indices(board: chess.Board) -> list[tuple[chess.Move, int]]:
-    black = board.turn == chess.BLACK
-    return [(move, move_index(move, black)) for move in board.legal_moves]
+def legal_move_indices(board) -> list[tuple]:
+    black = board.turn == BLACK
+    return [(move, move_index(move, black)) for move in legal_moves(board)]
 
 
-def encode_board(board: chess.Board) -> tuple[np.ndarray, int, int]:
+def encode_board(board) -> tuple[np.ndarray, int, int]:
     """(pieces, castle, ep): 64 int8 codes, 4 castling bits, and the en passant file or -1.
 
     Piece codes: 0 empty; 1..6 the mover's pawn, knight, bishop, rook, queen, king; 7..12 the
@@ -45,7 +57,7 @@ def encode_board(board: chess.Board) -> tuple[np.ndarray, int, int]:
     queen side. En passant is flagged only when the capture is legal.
     """
     mover = board.turn
-    black = mover == chess.BLACK
+    black = mover == BLACK
     pieces = np.zeros(64, dtype=np.int8)
     for square, piece in board.piece_map().items():
         offset = 0 if piece.color == mover else 6
@@ -56,28 +68,5 @@ def encode_board(board: chess.Board) -> tuple[np.ndarray, int, int]:
         | int(board.has_kingside_castling_rights(not mover)) << 2
         | int(board.has_queenside_castling_rights(not mover)) << 3
     )
-    ep = chess.square_file(board.ep_square) if board.has_legal_en_passant() else -1
+    ep = (board.ep_square & 7) if board.has_legal_en_passant() else -1
     return pieces, castle, ep
-
-
-def board_from_encoding(pieces, castle: int, ep: int) -> chess.Board:
-    """The position an encoding stands for, with the side to move shown as White.
-
-    Encoding discards which colour was to move, so Black-to-move positions come back mirrored.
-    That is the same position for every purpose here (engine score, legal moves, move indices),
-    and it is what the engine should be asked about to get scores that line up with the model's
-    move indices.
-    """
-    board = chess.Board.empty()
-    for square, code in enumerate(pieces):
-        if code:
-            colour = chess.WHITE if code <= 6 else chess.BLACK
-            board.set_piece_at(square, chess.Piece((code - 1) % 6 + 1, colour))
-    rights = 0
-    for bit, rook_square in ((1, chess.H1), (2, chess.A1), (4, chess.H8), (8, chess.A8)):
-        if castle & bit:
-            rights |= chess.BB_SQUARES[rook_square]
-    board.castling_rights = rights
-    board.turn = chess.WHITE
-    board.ep_square = chess.square(int(ep), 5) if ep >= 0 else None
-    return board

@@ -1,9 +1,9 @@
 # Tacktixs 0.1.0: release notes (draft)
 
-**Status of this draft:** two statements below are not final. The Human Mode acceptance outcome
-waits for the pre-registered run (ticket #24, running when this was written), and the `python-chess`
-licence question in `docs/data-licences.md` needs the owner's decision. Nothing here should be
-published until both are filled in.
+**Status of this draft:** one statement below is not final. The Human Mode acceptance outcome
+waits for the pre-registered run (ticket #24, running when this was written). Nothing here should be
+published until it is filled in. (The earlier `python-chess` licence question is closed: Human Mode
+no longer imports it, ticket #56.)
 
 ## What it is
 
@@ -42,8 +42,8 @@ their limits, in the pre-registration.
 
 ## Setting up Human Mode in a chess GUI
 
-Human Mode is a UCI program. Requirements: Python 3.12 with `torch`, `numpy` and `python-chess`
-installed (`pip install torch numpy python-chess`).
+Human Mode is a UCI program. Requirements: Python 3.12 with `torch` and `numpy` installed (`pip install torch numpy`). Human Mode
+needs no chess library: it ships its own small MIT-licensed board.
 
 1. In your GUI (Arena, Cute Chess, En Croissant, Lucas Chess, ...) add a new UCI engine and point it
    at `humanmode.cmd` from the package.
@@ -79,5 +79,5 @@ different machine has not been tried.
 ## Licence and data
 
 MIT (`LICENSE`). The data, credits and open questions are in `docs/data-licences.md`: Lichess open
-data (CC0, verified from the dataset cards only), evaluation labels that were produced by Stockfish,
-and the GPL-3.0 `python-chess` dependency of Human Mode.
+data (CC0, verified from the dataset cards only) and evaluation labels that were produced by Stockfish.
+The package contains no GPL code: Human Mode's run-time files import no chess library.

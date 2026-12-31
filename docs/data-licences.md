@@ -7,15 +7,14 @@ release (ticket #25); it records what was checked on this machine and what was n
 
 - **Tacktixs engine and Human Mode code:** MIT (`LICENSE`). The engine is clean-room (ADR 0004): no
   code, tuned constants or network files from Stockfish or Lc0.
-- **Human Mode's Python code depends on `python-chess` (GPL-3.0)** to read positions, list legal
-  moves and play moves (`recommend.py`, the board encoding, the UCI front-end). ADR 0004 says GPL
-  libraries are for test and data tooling and are never shipped. **That rule and a shipped Human
-  Mode conflict.** `python-chess` is not bundled in the release package (the user installs it), but
-  distributing programs that import a GPL library is, at best, an unsettled position for an
-  MIT-licensed work. This is for the owner to decide before the release is published (see
-  `RELEASE-NOTES.md`): ship Human Mode as GPL-3.0, or replace `python-chess` in Human Mode's
-  runtime path (move generation over UCI from the engine, or a small MIT-licensed legal-move
-  generator), or publish the release as Engine Mode only.
+- **Human Mode's run-time Python code imports no GPL library (ticket #56, ADR 0006).** It used to depend
+  on `python-chess` (GPL-3.0), which ADR 0004 forbids in anything shipped. It now uses `tools/board`, a
+  clean-room Python board written for this project (legal moves checked against published perft counts, and,
+  in tests only, against python-chess and the Rust engine). `scripts/release.ps1` copies only the run-time
+  files and stops if any of them imports `chess`; the package was run with `chess` made unimportable and
+  answered a real position. `python-chess` remains in the **tests and the training, data and measuring
+  tools** (the Opponent model's data preparation, the referee, the simulated user, the blunder validation),
+  which are not in the package.
 - **Other libraries, tooling only (not in the engine):** PyTorch (BSD-3-Clause), NumPy (BSD-3-Clause),
   pyarrow (Apache-2.0), matplotlib (matplotlib licence), `bullet` NNUE trainer (MIT, ADR 0003),
   fastchess (test runner) and the akimbo engine (used only as a separate opponent process in rating
@@ -54,4 +53,3 @@ There are no personal data and no third-party code or weights in the package.
 
 - The Lichess licence on the official database pages (unreachable from this machine).
 - The status of Stockfish evaluations as training labels, beyond the dataset's own CC0 declaration.
-- The `python-chess` question above, which needs the owner's decision (and, ideally, a lawyer's).

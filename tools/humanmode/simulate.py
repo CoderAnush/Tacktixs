@@ -23,6 +23,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "opponent"))
 import encoding as enc  # noqa: E402
+import encoding_tools as enct  # noqa: E402  (python-chess: tooling only)
 
 
 @dataclass(frozen=True)
@@ -142,7 +143,7 @@ def sample_start_positions(folder: Path, band: int, count: int, seed: int, evalu
             examined += 1
             if examined > 400 * count:
                 raise RuntimeError(f"only {len(found)} of {count} positions qualified in {examined} tried")
-            board = enc.board_from_encoding(data["pieces"][row], int(data["castle"][row]), int(data["ep"][row]))
+            board = enct.board_from_encoding(data["pieces"][row], int(data["castle"][row]), int(data["ep"][row]))
             if len(found) % 2:
                 board = board.mirror()
             if board.is_game_over() or len(list(board.legal_moves)) < min_moves:

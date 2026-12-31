@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 import encoding as enc
+import encoding_tools as enct
 import evaluate as ev
 import model as mdl
 import prepare
@@ -229,7 +230,7 @@ class BoardRoundTripTests(unittest.TestCase):
     def test_a_stored_position_rebuilds_into_an_equivalent_board_with_the_mover_as_white(self) -> None:
         for board in random_positions(200, seed=7):
             pieces, castle, ep = enc.encode_board(board)
-            rebuilt = enc.board_from_encoding(pieces, castle, ep)
+            rebuilt = enct.board_from_encoding(pieces, castle, ep)
             self.assertEqual(rebuilt.turn, chess.WHITE)
             again = enc.encode_board(rebuilt)
             self.assertTrue(np.array_equal(again[0], pieces), board.fen())
@@ -238,7 +239,7 @@ class BoardRoundTripTests(unittest.TestCase):
     def test_the_rebuilt_board_has_the_same_legal_moves_under_the_same_indices(self) -> None:
         for board in random_positions(200, seed=8):
             original = sorted(i for _, i in enc.legal_move_indices(board))
-            rebuilt = enc.board_from_encoding(*enc.encode_board(board))
+            rebuilt = enct.board_from_encoding(*enc.encode_board(board))
             self.assertEqual(sorted(i for _, i in enc.legal_move_indices(rebuilt)), original, board.fen())
 
 
