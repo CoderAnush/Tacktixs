@@ -1,0 +1,97 @@
+<#
+.SYNOPSIS
+    Builds the Tacktixs release package, or proves that the build is reproducible.
+
+.DESCRIPTION
+    Without -Verify: builds the engine with `cargo build --release --locked` (the toolchain is pinned
+    in rust-toolchain.toml, dependencies in Cargo.lock), then assembles
+    <OutDir>\tacktixs-<version>-windows-x86_64\ and a .zip next to it:
+
+      tacktixs.exe          Engine Mode (UCI)
+      LICENSE, README.md, RELEASE-NOTES.md, docs\strength.md, docs\data-licences.md,
+      docs\preregistration-human-mode.md
+      humanmode\            Human Mode (Python, UCI front-end uci_front.py) and its small result files
+      humanmode.cmd         launcher for the front-end
+      SHA256SUMS.txt        hashes of every file above
+
+    The network (net1.nnue) and the Opponent model (model.pt) are large and not in git: pass them
+    with -Net and -Model to copy them in and hash them as well.
+
+    With -Verify: builds twice into two fresh target directories with the checkout path remapped,
+    and compares the SHA-256 of tacktixs.exe. It exits non-zero if they differ.
+
+.EXAMPLE
+    .\scripts\release.ps1 -Verify
+    .\scripts\release.ps1 -Net C:\data\tacktixs\nets\big512\net1.nnue `
+        -Model C:\data\tacktixs\opponent\full-64x8-stage2\model.pt
+#>
+param(
+    [switch]$Verify,
+    [string]$OutDir = "C:\data\tacktixs\release",
+    [string]$Net,
+    [string]$Model
+)
+$ErrorActionPreference = "Stop"
+$root = (Resolve-Path "$PSScriptRoot\..").Path
+$env:Path += ";$env:USERPROFILE\.cargo\bin"
+Set-Location $root
+
+function Build([string]$target) {
+    # remap the checkout and cargo paths so they do not end up in the binary
+    # CARGO_ENCODED_RUSTFLAGS (flags joined by the unit separator) survives spaces in the checkout path
+    $sep = [char]0x1f
+    $env:RUSTFLAGS = $null
+    # /Brepro drops the linker's timestamp; /PDBALTPATH keeps the build directory out of the exe
+    $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$root=.", "--remap-path-prefix=$env:USERPROFILE\.cargo=cargo",
+        "-Clink-arg=/Brepro", "-Clink-arg=/PDBALTPATH:%_PDB%") -join $sep
+    $env:CARGO_TARGET_DIR = $target
+    if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+    cargo build --release --locked --quiet
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    return (Join-Path $target "release\tacktixs.exe")
+}
+
+function Sha([string]$path) { (Get-FileHash -Algorithm SHA256 $path).Hash.ToLower() }
+
+if ($Verify) {
+    $a = Build "C:\data\tacktixs\repro-a"
+    $b = Build "C:\data\tacktixs\repro-b"
+    $ha, $hb = (Sha $a), (Sha $b)
+    "build a: $ha"
+    "build b: $hb"
+    if ($ha -ne $hb) { Write-Error "the two builds differ"; exit 1 }
+    "identical"
+    exit 0
+}
+
+$dirty = git status --porcelain --untracked-files=no
+if ($dirty) { Write-Warning "the working tree has uncommitted changes; the package will not match a commit" }
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$name = "tacktixs-$version-windows-x86_64"
+$stage = Join-Path $OutDir $name
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force "$stage\docs", "$stage\humanmode" | Out-Null
+
+$exe = Build (Join-Path $OutDir "target")
+Copy-Item $exe $stage
+foreach ($f in "LICENSE", "README.md", "RELEASE-NOTES.md") { Copy-Item $f $stage }
+foreach ($f in "strength.md", "data-licences.md", "preregistration-human-mode.md") { Copy-Item "docs\$f" "$stage\docs" }
+
+# Human Mode: the Python files (without tests), the two modules it takes from the opponent-model tools, results
+$hm = Get-ChildItem tools\humanmode\*.py | Where-Object { $_.Name -notlike "test_*" }
+Copy-Item $hm "$stage\humanmode"
+New-Item -ItemType Directory -Force "$stage\opponent" | Out-Null
+Copy-Item tools\opponent\model.py, tools\opponent\encoding.py "$stage\opponent"
+Copy-Item -Recurse tools\humanmode\artifacts "$stage\humanmode\artifacts"
+Set-Content "$stage\humanmode.cmd" "@echo off`r`npython `"%~dp0humanmode\uci_front.py`" %*" -Encoding ascii
+if ($Net) { Copy-Item $Net "$stage\net1.nnue" }
+if ($Model) { Copy-Item $Model "$stage\opponent-model.pt" }
+
+Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | ForEach-Object {
+    "{0}  {1}" -f (Sha $_.FullName), $_.FullName.Substring($stage.Length + 1)
+} | Set-Content "$stage\SHA256SUMS.txt" -Encoding ascii
+$zip = "$stage.zip"
+if (Test-Path $zip) { Remove-Item $zip }
+Compress-Archive -Path $stage -DestinationPath $zip
+"built $zip"
+"tacktixs.exe sha256: $(Sha "$stage\tacktixs.exe")"

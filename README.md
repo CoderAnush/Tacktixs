@@ -7,7 +7,7 @@ A from-scratch chess engine with two modes:
 
 Study and analysis use only: Tacktixs is not meant for assistance during live rated games.
 
-**Status:** Engine Mode plays complete UCI games with an NNUE evaluation trained on this machine; Human Mode is not built yet.
+**Status:** Engine Mode plays complete UCI games with an NNUE evaluation trained on this machine. Human Mode is built (opponent model, calibrated blunder risk and Move difficulty, `recommend()`, a UCI front-end), and its pre-registered acceptance test is **running; no result yet**. Whether it beats the follow-the-engine baseline is not known, and the opponent model is about half a point short of its accuracy target (issue #20).
 
 **Measured strength** (details and limits in `docs/strength.md`): the engine with its first network is about **930 Elo below akimbo 0.8.0 at equal time** (10+0.1, one thread, this laptop; roughly +/- 90 from match statistics alone), and the network adds **+161 Elo** over the handcrafted evaluation it replaced. There is no CCRL, `UCI_Elo` or Lichess rating yet, and the engine does not claim "Stockfish level" (see `docs/adr/0001-engine-mode-targets-a-measured-rating.md`).
 
@@ -44,6 +44,19 @@ The published reference counts are checked by `cargo test`. The deepest ones nee
 ```
 cargo test --release --test perft -- --ignored
 ```
+
+## Human Mode
+
+Human Mode recommends the best *practical* move for a player of a given rating against an opponent of a given rating, with the engine's evaluation, blunder risk and Move difficulty for each candidate. It is a Python program (`tools/humanmode`) that uses the engine and the opponent model:
+
+```
+python tools/humanmode/recommend.py --fen "<FEN>" --my-rating 1500 --opponent-rating 1700 \
+    --engine <tacktixs.exe> --net <net1.nnue> --model <opponent model.pt>
+```
+
+It also speaks UCI (`tools/humanmode/uci_front.py`) with `PlayerRating`, `OpponentRating`, `RatingScale` and `TimeControl` options for use in a chess GUI. Setup, limits and what was and was not measured: `RELEASE-NOTES.md` and `tools/humanmode/README.md`. The acceptance test was written down before it was run: `docs/preregistration-human-mode.md`. Ratings are Lichess ratings. Study and analysis only, never during live rated games.
+
+Note: Human Mode's Python code uses `python-chess` (GPL-3.0); see `docs/data-licences.md` for why that is an open question.
 
 ## Where things are
 

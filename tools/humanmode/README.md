@@ -225,3 +225,22 @@ pre-registration) the same pilot took 137 s, **27.3 s per pair per worker**: abo
 
 Tests: `test_ratings.py` (8), `test_recommend.py` (14, at the `recommend()` seam with fixed positions,
 a recorded opponent distribution and a scripted engine), `test_assessor.py` (15), `test_run_match.py` (2).
+
+# UCI front-end (ticket #25)
+
+`uci_front.py` makes Human Mode a UCI program for a chess GUI. Options: `PlayerRating`,
+`OpponentRating` (Lichess scale, 100 to 4000), `RatingScale` (`lichess` or `chesscom`),
+`TimeControl` (accepted, not used), `MultiPV` (candidates shown, 1 to 8), `Depth`, and the paths
+`EnginePath`, `EvalFile`, `OpponentModel`. Each `go` answers with one `info ... multipv i score cp ... pv ...`
+line per candidate, `info string` lines with the practical score, blunder risk, Move difficulty and
+play probability, the scale note and warnings, then `bestmove` (the Practical move), or
+`bestmove 0000` with a reason for a position that cannot be advised on. Anything that goes wrong
+still gets a `bestmove 0000`, so a GUI is never left waiting. GUI setup: `RELEASE-NOTES.md`.
+
+`test_uci_front.py` (19 tests) speaks the protocol at the text boundary with stand-in models, and
+runs the real front-end as a process over a pipe with the real engine and model. It was also driven
+by `fastchess` for six moves against the engine (legal moves, scores parsed). Note that `fastchess`
+splits `args=` on spaces, so give the script directory with `dir=`.
+
+Release: `scripts/release.ps1` (package) and `scripts/release.ps1 -Verify` (reproducibility check);
+`docs/data-licences.md` for the data and licence summary.
