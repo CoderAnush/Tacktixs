@@ -20,6 +20,10 @@ _Avoid_: Best move (ambiguous between the two modes), strongest move
 The move **Human Mode** recommends: the one that gives the player the best expected result in practice, which may differ from the **Objective best move**.
 _Avoid_: Human move, safe move
 
+**Practical score**:
+A candidate move's expected result against the **Opponent model**: the opponent's likely replies, then the player's own next move as the model says a player of their rating would choose it, so the player's own slips count. **Human Mode** ranks candidates by it.
+_Avoid_: Swindle score, human eval
+
 **Opponent model**:
 A description, conditioned on the opponent's rating, of how a human opponent is likely to reply and where they are likely to err.
 _Avoid_: Opponent AI, bot

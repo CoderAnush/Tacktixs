@@ -1,0 +1,45 @@
+{
+  "overall": {
+    "n": 15,
+    "mean": 0.06666666666666667,
+    "se": 0.11818736805705575,
+    "ci_low": -0.1649805747251626,
+    "ci_high": 0.29831390805849595,
+    "above_zero": false
+  },
+  "by_band": {
+    "1100": {
+      "n": 5,
+      "mean": 0.0,
+      "se": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.0,
+      "above_zero": false
+    },
+    "1500": {
+      "n": 5,
+      "mean": 0.0,
+      "se": 0.31622776601683794,
+      "ci_low": -0.6198064213930023,
+      "ci_high": 0.6198064213930023,
+      "above_zero": false
+    },
+    "1900": {
+      "n": 5,
+      "mean": 0.2,
+      "se": 0.2,
+      "ci_low": -0.192,
+      "ci_high": 0.5920000000000001,
+      "above_zero": false
+    }
+  },
+  "arm_mean_score": 0.9333333333333333,
+  "baseline_mean_score": 0.8666666666666667,
+  "game_endings": {
+    "adjudicated-win": 22,
+    "checkmate": 5,
+    "adjudicated-loss": 3
+  },
+  "pairs_with_different_scores": 3,
+  "seconds_per_pair_per_worker": 56.48266666666667
+}
