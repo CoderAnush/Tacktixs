@@ -12,8 +12,11 @@ pip install -r tools/frontend/requirements.txt          # into the project's Pyt
 set TACKTIXS_ENGINE=C:\path\to\tacktixs.exe
 set TACKTIXS_NET=C:\path\to\net1.nnue
 set TACKTIXS_MODEL=C:\path\to\model.pt            # the Opponent model, for Human Mode only
-python -m streamlit run tools/frontend/app.py
+python -m streamlit run tools/frontend/app.py --server.address localhost
 ```
+
+By default Streamlit listens on every network interface; the page has no login and runs your engine, so keep
+`--server.address localhost` (the release launcher `analysis-board.cmd` does) unless you mean to share it.
 
 The engine and the network are found, in this order, from: the environment variables above; next to the package
 (`tacktixs.exe`, `net1.nnue`, `opponent-model.pt`); and, for the engine, the `PATH`. If the engine or network is

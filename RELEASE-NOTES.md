@@ -13,6 +13,10 @@ no longer imports it, ticket #56.)
   rating against an opponent of a given rating, ranked by expected score against a rating-conditioned
   Opponent model, with blunder risk and Move difficulty for each candidate. For analysis and study;
   not for assistance in live rated games.
+- **Analysis board** (`analysis-board.cmd`, Python and a web browser): a local page to study positions.
+  Drag pieces to play moves, set up any position, open or paste a FEN or PGN, copy the FEN and PGN,
+  see Engine Mode's lines after every move, and press Analyse for Human Mode's ranked candidates
+  beside them. See "Using the Analysis board" below.
 
 ## Measured Engine Mode strength
 
@@ -66,6 +70,39 @@ Limits: the engine does not obey the GUI's clock or search limits, `stop` cannot
 in progress, and there is no pondering. **Tested over a pipe by the test suite, and by a six-move game
 in the `fastchess` UCI runner against the engine (legal moves, `info score` lines read correctly);
 not yet in a graphical GUI.**
+
+## Using the Analysis board
+
+Requirements: Python 3.12 with `torch`, `numpy` and `streamlit` (`pip install -r frontend\requirements.txt`, plus
+`torch` and `numpy` as for Human Mode) and a web browser. Run `analysis-board.cmd` from the package: it opens the page
+at `http://localhost:8501` and listens on this computer only. It finds `tacktixs.exe`, `net1.nnue` and
+`opponent-model.pt` in the package folder, or from the `TACKTIXS_ENGINE`, `TACKTIXS_NET` and `TACKTIXS_MODEL`
+settings. Without the model, Engine Mode still works and Human Mode says what to set.
+
+What it does:
+
+- Play moves by dragging (or click, click); illegal moves snap back; take back one move or reset.
+- **Set up position**: place and remove pieces freely, choose the side to move, castling and an en-passant
+  square. A position that cannot exist is refused with the reason and the engine is not asked.
+- **Open**: paste or open a FEN or a PGN (`.pgn`, `.fen`, `.txt`). The main line is opened; comments,
+  variations and marks are skipped, and the page says so.
+- **Copy**: a FEN and a PGN that load back to the same position.
+- **Engine Mode** lines (score from White's side) update after each move. **Human Mode** runs when you press
+  Analyse (about 20 seconds the first time, which loads the model) and is kept per position, ratings and settings.
+- Ratings default to 1500 on the **Lichess** scale; a switch treats them as Chess.com ratings and adds the community
+  rule of thumb of 200 points, which the page states is not an official conversion.
+
+What it does not do, on purpose:
+
+- **No live-game use.** It is for study and analysis only, and says so on every screen. It does not read Lichess or
+  Chess.com links, other windows or the screen, and there is no browser extension.
+- **No time control.** Neither the engine search nor the Opponent model uses a clock.
+- **No stored games.** Nothing is saved or uploaded; the copy boxes are the only way out.
+- It is not hosted: the public deployment is a later, separate decision.
+
+Tested by the test suite at the page level with stand-ins for the engine and models, by a run of the packaged page
+with the real engine, network and model and `python-chess` made unimportable, and by hand in Chrome. Not tested in
+other browsers.
 
 ## Reproducing the build
 
