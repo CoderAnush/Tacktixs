@@ -158,3 +158,68 @@ python run_match.py <out> --referee <model.pt> --opponent <model.pt> --positions
     --engine <tacktixs.exe> --net <net.nnue> --arm engine:2 --baseline engine:6 --pairs-per-band 30
 python test_simulate.py && python test_referee.py
 ```
+
+# recommend() (ticket #23)
+
+`recommend.py` is Human Mode's entry point: ranked **Practical move** candidates for a position.
+
+```python
+recommend(position, my_rating, opponent_rating, time_control=None, *, assessor,
+          scale="lichess", scale_table=None, candidates=5, max_loss=0.10) -> Recommendations
+```
+
+- **Candidates** are the engine's `candidates` best moves among those that lose at most `max_loss`
+  (0.10) of expected score against the best, so Human Mode cannot recommend a clear mistake because
+  of model noise. Both numbers are set from principle, not tuned on simulated matches (see the
+  pre-registration).
+- **Ranking** is by *practical score*: after the move, the Opponent model's likely replies (enough
+  to cover 90% of its probability, at most three, ratings swapped); after each, the player's own
+  next move as the model says a player of that rating would pick it, valued by the engine.
+  Games ended by the move or the reply are worth 1, 0.5 or 0.
+- **Each candidate** carries `engine_cp` and `engine_expected_score` (the engine's view),
+  `practical_score`, `blunder_risk` (recalibrated by `artifacts/blunder-map.json`), `difficulty`
+  (Move difficulty) and `play_probability`.
+- **Rejected with a message:** text that is not a FEN; an impossible position (for example
+  `MISSING_KING: a side has no king`, `OPPOSITE_CHECK: ...`); a finished game (checkmate,
+  stalemate, a drawn position); a rating that is not a number between 100 and 4000; a malformed
+  time control. Nothing reaches the engine for a rejected request.
+- **Rating scale.** All ratings are **Lichess** ratings. `scale="chesscom"` adds 200 points, a
+  community rule of thumb (there is no official conversion; Lichess's own rating page says ratings
+  cannot be compared across pools, and community estimates range from 100 to 400 points depending
+  on level and time control). Any other scale (FIDE, USCF, ...) is refused unless you supply a
+  table of `[their rating, Lichess rating]` points (`--scale-table`). The output always states the
+  scale and what was converted. A rating outside 800–2600 (the range the models were fitted on)
+  gives a warning.
+- **Time control** (`"300+3"` or `"300"`) is validated and echoed but **not used**: neither the
+  engine search nor the Opponent model takes a clock, and the output says so in a warning.
+- For analysis and study only; not for assistance in live rated games.
+
+Command line, same behaviour (about 15 s for four candidates on this machine):
+
+```
+python recommend.py --fen "<FEN>" --my-rating 1300 --opponent-rating 1200 --scale chesscom \
+    --engine <tacktixs.exe> --net <net.nnue> --model <opponent model.pt> [--json] [--candidates 5]
+```
+
+A real run (Italian Game, Black to move, Chess.com 1300 against Chess.com 1200, so Lichess 1500
+against 1400):
+
+```
+ #  move      engine  practical  blunder risk  difficulty  p(play)
+ 1  a5         +0.00      0.487         0.004       0.486    0.053
+ 2  h6         +0.00      0.485         0.002       0.485    0.133
+ 3  a6         +0.04      0.484         0.005       0.504    0.079
+ 4  Kh8        -0.08      0.454         0.006       0.075    0.003
+```
+
+The differences between the top candidates are small, as they are in a quiet position; the
+practical score is mostly separating `Kh8` (a poor move that a player rarely finds) from the rest.
+
+**Human Mode arm in the harness.** `run_match.py --arm recommend` plays the top recommendation. A
+15-pair pilot with the pilot seed (arm against the engine's top move, 4 workers): 246 s, **about 56 s
+per pair per worker**, so the 24,000 pairs of the pre-registration need about 94 hours on 4 workers
+(about 40 on 10). The pilot's score (+0.067, 95% interval −0.165 to +0.298, 15 pairs) says nothing
+and is not used for anything.
+
+Tests: `test_ratings.py` (8), `test_recommend.py` (14, at the `recommend()` seam with fixed positions,
+a recorded opponent distribution and a scripted engine), `test_assessor.py` (15), `test_run_match.py` (2).

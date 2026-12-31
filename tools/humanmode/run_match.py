@@ -6,9 +6,8 @@ each play one game with the same referee random draws. One line per pair goes to
 same positions; <out>/manifest.json records what the run depends on; <out>/summary.json holds
 the paired score difference with its 95% interval overall and per rating band.
 
-Arms are named "engine:<depth>" (the engine's top move at that search depth). The Human Mode
-arm will be added here as "recommend" when Human Mode's recommend() exists (ticket #23); until
-then this runner is exercised with engine arms only (smoke runs, see README.md).
+Arms are named "engine:<depth>" (the engine's top move at that search depth) or "recommend" (the
+move Human Mode's recommend() ranks first, using --opponent as its Opponent model).
 
 Usage
 -----
@@ -29,20 +28,40 @@ from pathlib import Path
 
 import numpy as np
 
+import recommend
 import referee as ref
 import simulate as sim
 import uci_client
 
 _STATE: dict = {}
+ARTIFACTS = Path(__file__).resolve().parent / "artifacts"
 
 
-def make_policy(spec: str, engine_path: str, net: str, engines: dict):
+def recommend_policy(assessor, get_rating, **options):
+    """The Human Mode arm: the move `recommend()` ranks first, with both sides at the user's rating."""
+    def policy(board):
+        rating = get_rating()
+        return recommend.recommend(board, rating, rating, assessor=assessor, **options).candidates[0].move
+    return policy
+
+
+def make_policy(spec: str, config: dict, engines: dict):
     kind, _, value = spec.partition(":")
+    if kind == "recommend":
+        import assessor as asr
+        import blunder_map
+        import predictor
+        engine = uci_client.Engine(config["engine"], depth=config["adjudicate_depth"], eval_file=config["net"])
+        engines["recommend"] = engine
+        model = predictor.OpponentPredictor.from_files(Path(config["opponent"]), ARTIFACTS / "calibration.json", "cpu")
+        coefficients = json.loads((ARTIFACTS / "blunder-map.json").read_text())["coefficients"]
+        built = asr.Assessor(engine, model, blunder_map=blunder_map.as_function(coefficients))
+        return recommend_policy(built, lambda: _STATE["rating"])
     if kind != "engine" or not value.isdigit():
-        raise ValueError(f"unknown arm {spec!r}; only engine:<depth> exists so far")
+        raise ValueError(f"unknown arm {spec!r}; use engine:<depth> or recommend")
     depth = int(value)
     if depth not in engines:
-        engines[depth] = uci_client.Engine(engine_path, depth=depth, eval_file=net)
+        engines[depth] = uci_client.Engine(config["engine"], depth=depth, eval_file=config["net"])
     engine = engines[depth]
     return lambda board: engine.best_move(board.fen())[0]
 
@@ -54,8 +73,8 @@ def init_worker(config: dict) -> None:
     _STATE["config"] = config
     _STATE["engines"] = engines
     _STATE["referee"] = ref.load_referee(config["referee"], config["opponent"])
-    _STATE["arm"] = make_policy(config["arm"], config["engine"], config["net"], engines)
-    _STATE["baseline"] = make_policy(config["baseline"], config["engine"], config["net"], engines)
+    _STATE["arm"] = make_policy(config["arm"], config, engines)
+    _STATE["baseline"] = make_policy(config["baseline"], config, engines)
     adjudicator = uci_client.Engine(config["engine"], depth=config["adjudicate_depth"], eval_file=config["net"])
     engines["adjudicator"] = adjudicator
     _STATE["evaluate"] = lambda board: adjudicator.best_move(board.fen())[1]
@@ -64,6 +83,7 @@ def init_worker(config: dict) -> None:
 
 def play_one(task: dict) -> dict:
     started = time.time()
+    _STATE["rating"] = task["rating"]
     arm, base = sim.play_pair(task["fen"], _STATE["arm"], _STATE["baseline"], _STATE["referee"],
                               _STATE["evaluate"], task["rating"], task["rating"], task["seed"], _STATE["rules"])
     return {"index": task["index"], "band": task["band"], "fen": task["fen"], "source": task["source"],

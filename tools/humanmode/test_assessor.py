@@ -131,6 +131,50 @@ class AssessorTests(unittest.TestCase):
             assessor.Assessor(engine, model).assess(root, 1500, 1700, moves=["e2e5"])
 
 
+class PracticalScoreTests(unittest.TestCase):
+    """Expected score against the opponent model: replies by the model, then the player's own model."""
+
+    def test_it_averages_the_players_own_next_move_over_the_opponents_likely_replies(self) -> None:
+        root, engine, model = scenario()
+        e4 = assessor.Assessor(engine, model, reply_mass=0.9).assess(root, 1500, 1700, moves=["e2e4"])[0]
+        # after e5 the player's own model plays Ke2 (worth 0.0909) one time in five, else a level move
+        # (0.5); after c5 every move is level. Replies weigh 0.6 and 0.3 (renormalised by 0.9).
+        after_e5 = 0.8 * 0.5 + 0.2 * 0.0909
+        self.assertAlmostEqual(e4.practical_score, (0.6 * after_e5 + 0.3 * 0.5) / 0.9, places=3)
+
+    def test_a_move_that_mates_scores_one_and_one_that_allows_mate_scores_zero(self) -> None:
+        mating = chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")
+        engine = FakeEngine({mating.fen(): {"a1a8": pr.MATE_CP}})
+        mate = assessor.Assessor(engine, FakePredictor({})).assess(mating, 1500, 1500, moves=["a1a8"])[0]
+        self.assertEqual(mate.practical_score, 1.0)
+
+        before = chess.Board()
+        before.push_san("f3")
+        before.push_san("e5")
+        after_g4 = before.copy()
+        after_g4.push_san("g4")
+        model = FakePredictor({after_g4.fen(): {"d8h4": 1.0}})
+        blunder = assessor.Assessor(FakeEngine({}), model).assess(before, 1500, 1500, moves=["g2g4"])[0]
+        self.assertEqual(blunder.practical_score, 0.0)
+
+    def test_a_move_that_stalemates_scores_a_half(self) -> None:
+        board = chess.Board("7k/8/5QK1/8/8/8/8/8 w - - 0 1")
+        out = assessor.Assessor(FakeEngine({}), FakePredictor({})).assess(board, 1500, 1500, moves=["f6f7"])[0]
+        self.assertEqual(out.practical_score, 0.5)
+
+
+class CandidateSelectionTests(unittest.TestCase):
+    def test_moves_much_worse_than_the_best_are_not_candidates(self) -> None:
+        root = chess.Board()
+        scores = {m.uci(): -400 for m in root.legal_moves}
+        scores.update({"e2e4": 30, "d2d4": 25, "g1f3": -20})  # 0.543, 0.536, 0.471
+        engine = FakeEngine({root.fen(): scores})
+        out = assessor.Assessor(engine, FakePredictor({})).assess(root, 1500, 1500, top=10, max_loss=0.10)
+        self.assertEqual([c.move for c in out], ["e2e4", "d2d4", "g1f3"])
+        out = assessor.Assessor(engine, FakePredictor({})).assess(root, 1500, 1500, top=10, max_loss=0.05)
+        self.assertEqual([c.move for c in out], ["e2e4", "d2d4"])
+
+
 class PredictorTests(unittest.TestCase):
     def build(self) -> predictor.OpponentPredictor:
         net = mdl.OpponentModel(channels=16, blocks=1, cond_dim=16)
