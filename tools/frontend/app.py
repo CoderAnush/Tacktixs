@@ -6,6 +6,7 @@ For study and analysis only; not for assistance in live rated games.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -19,6 +20,7 @@ for folder in (HERE, HERE.parent / "board"):
 import board_component  # noqa: E402
 import config  # noqa: E402
 import engine_lines  # noqa: E402
+import loader  # noqa: E402
 import tboard as tb  # noqa: E402
 import view  # noqa: E402
 
@@ -28,7 +30,15 @@ STUDY_NOTE = ("For study and analysis only. Tacktixs must not be used for help d
 
 # --- the position: where it started (`root`) and the moves played since (`played`, UCI). The board is derived. ---
 
+START_PLACEMENT = tb.STARTING_FEN.split()[0]
+PLACEMENT = re.compile(r"^([pnbrqkPNBRQK1-8]+/){7}[pnbrqkPNBRQK1-8]+$")
+
+
 def _init_state() -> None:
+    for key, value in (("setup_placement", START_PLACEMENT), ("setup_turn", "White"), ("setup_ep", "-"),
+                       ("setup_K", True), ("setup_Q", True), ("setup_k", True), ("setup_q", True),
+                       ("editing", False), ("open_message", None), ("paste_text", "")):
+        st.session_state.setdefault(key, value)
     st.session_state.setdefault("root", tb.STARTING_FEN)
     st.session_state.setdefault("played", [])
     st.session_state.setdefault("last_event", None)
@@ -69,6 +79,102 @@ def _reset() -> None:
     st.session_state["fen"] = tb.STARTING_FEN
 
 
+def _valid_placement(text) -> bool:
+    if not isinstance(text, str) or not PLACEMENT.match(text):
+        return False
+    return all(sum(int(c) if c.isdigit() else 1 for c in rank) == 8 for rank in text.split("/"))
+
+
+def _load_into_setup(fen_text: str) -> None:
+    """Put a position's pieces, side to move, castling and en passant into the Set up position controls."""
+    parts = fen_text.split()
+    if len(parts) < 2 or not _valid_placement(parts[0]):
+        parts = tb.STARTING_FEN.split()
+    st.session_state["setup_placement"] = parts[0]
+    st.session_state["setup_turn"] = "Black" if parts[1] == "b" else "White"
+    rights = parts[2] if len(parts) > 2 else "-"
+    for letter in "KQkq":
+        st.session_state[f"setup_{letter}"] = letter in rights
+    st.session_state["setup_ep"] = parts[3] if len(parts) > 3 else "-"
+
+
+def _setup_fen() -> str:
+    state = st.session_state
+    rights = "".join(letter for letter in "KQkq" if state[f"setup_{letter}"]) or "-"
+    ep = state["setup_ep"].strip() or "-"
+    return f"{state['setup_placement']} {'b' if state['setup_turn'] == 'Black' else 'w'} {rights} {ep} 0 1"
+
+
+def _toggle_editing() -> None:
+    if st.session_state["editing"]:
+        board, _ = _position()
+        _load_into_setup(board.fen() if board is not None else st.session_state["root"])
+    else:  # leaving: the position set up becomes the position being analysed
+        st.session_state["root"], st.session_state["played"] = _setup_fen(), []
+        st.session_state["fen"] = st.session_state["root"]
+
+
+def _clear_board() -> None:
+    st.session_state["setup_placement"] = "8/8/8/8/8/8/8/8"
+    st.session_state["setup_K"] = st.session_state["setup_Q"] = st.session_state["setup_k"] = st.session_state["setup_q"] = False
+    st.session_state["setup_ep"] = "-"
+
+
+def _start_board() -> None:
+    _load_into_setup(tb.STARTING_FEN)
+
+
+def _open(text: str) -> None:
+    """Open a pasted or uploaded FEN or PGN as the position, with its moves, and say what happened."""
+    try:
+        loaded = loader.read_text(text)
+    except loader.LoadError as error:
+        st.session_state["open_message"] = ("error", str(error))
+        return
+    st.session_state["editing"] = False
+    st.session_state["root"], st.session_state["played"] = loaded.root, list(loaded.moves)
+    board, _ = _position()
+    _show_in_box(board)
+    what = f"Opened a game of {len(loaded.moves)} moves." if loaded.moves else "Opened the position."
+    st.session_state["open_message"] = ("success", " ".join((what,) + loaded.notes))
+
+
+def _open_pasted() -> None:
+    _open(st.session_state["paste_text"])
+
+
+def _open_file() -> None:
+    _open_upload(st.session_state.get("open_file"))
+
+
+def _open_upload(uploaded) -> None:
+    """Open an uploaded .pgn, .fen or .txt file; a file that is too large or is not text is refused with a reason."""
+    if uploaded is None:
+        return
+    raw = uploaded.getvalue()
+    if len(raw) > loader.MAX_CHARS:
+        st.session_state["open_message"] = ("error", "That file is too large to open here.")
+        return
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        st.session_state["open_message"] = ("error", "That file is not text. Open a .pgn, .fen or .txt file.")
+        return
+    _open(text)
+
+
+def _apply_edit(event) -> bool:
+    """Take the piece placement the board reports in Set up position mode, once. True if it changed."""
+    if not isinstance(event, dict) or event.get("id") == st.session_state.get("last_edit"):
+        return False
+    st.session_state["last_edit"] = event.get("id")
+    placement = event.get("placement")
+    if not _valid_placement(placement) or placement == st.session_state["setup_placement"]:
+        return False
+    st.session_state["setup_placement"] = placement
+    return True
+
+
 def _apply_drop(board, event) -> bool:
     """Play the move the board component reports, once, if it is legal here. True if the position changed."""
     if not isinstance(event, dict) or event.get("id") == st.session_state["last_event"]:
@@ -97,9 +203,22 @@ def main() -> None:
 
     box = st.container()
     left, right = st.columns([5, 6])
+    with box:
+        editing = st.toggle("Set up position", key="editing", on_change=_toggle_editing,
+                            help="Place, move and remove pieces freely, then choose whose move it is and who may castle.")
+
+    if editing:
+        with left:
+            if _apply_edit((st.session_state.get("editor_component") or board_component.editor)(
+                    placement=st.session_state["setup_placement"], key="editor")):
+                st.rerun()
+            _setup_controls()
+        st.session_state["root"], st.session_state["played"] = _setup_fen(), []
+        st.session_state["fen"] = st.session_state["root"]
     board, problems = _position()
 
-    if board is not None:
+    outcome = None
+    if board is not None and not editing:
         with left:
             component = st.session_state.get("board_component") or board_component.board  # tests give a stand-in
             played = st.session_state["played"]
@@ -107,7 +226,6 @@ def main() -> None:
                               last_move=played[-1] if played else None, key="board")
             if _apply_drop(board, event):
                 st.rerun()
-            outcome = board.outcome()
             st.caption(("White" if board.turn else "Black") + " to move")
             back, reset = st.columns(2)
             back.button("Take back", on_click=_take_back, disabled=not played, use_container_width=True)
@@ -115,11 +233,16 @@ def main() -> None:
             if played:
                 root = tb.Board(st.session_state["root"].strip())
                 st.caption("Moves: " + view.san_line(root, tuple(played), limit=len(played)))
-    else:
-        outcome = None
+    if board is not None:
+        outcome = board.outcome()
 
     with box:  # drawn above the board, created after the board component so a move can update it
-        st.text_input("Position (FEN)", key="fen", on_change=_on_fen_typed)
+        st.text_input("Position (FEN)", key="fen", on_change=_on_fen_typed, disabled=editing)
+        _open_panel()
+
+    with left:
+        if board is not None:
+            _copy_panel(board)
 
     with right:
         if board is None:
@@ -133,6 +256,41 @@ def main() -> None:
                        "There are no lines to show.")
             return
         _show_lines(board, depth, count)
+
+
+def _setup_controls() -> None:
+    st.radio("Side to move", ["White", "Black"], key="setup_turn", horizontal=True)
+    st.caption("Castling still allowed")
+    a, b, c, d = st.columns(4)
+    a.checkbox("White O-O", key="setup_K")
+    b.checkbox("White O-O-O", key="setup_Q")
+    c.checkbox("Black O-O", key="setup_k")
+    d.checkbox("Black O-O-O", key="setup_q")
+    st.text_input("En passant square (or -)", key="setup_ep", max_chars=2)
+    clear, start = st.columns(2)
+    clear.button("Clear board", on_click=_clear_board, use_container_width=True)
+    start.button("Start position", on_click=_start_board, use_container_width=True)
+
+
+def _open_panel() -> None:
+    with st.expander("Open a position or a game"):
+        st.caption("Paste a FEN, or a PGN (the main line is opened), or open a file. "
+                   "Links to game sites are not opened; paste the text itself.")
+        st.text_area("FEN or PGN text", key="paste_text", height=120)
+        st.button("Open", on_click=_open_pasted)
+        st.file_uploader("…or open a .pgn, .fen or .txt file", type=["pgn", "fen", "txt"], key="open_file",
+                         on_change=_open_file)
+        message = st.session_state.get("open_message")
+        if message:
+            (st.error if message[0] == "error" else st.success)(message[1])
+
+
+def _copy_panel(board) -> None:
+    with st.expander("Copy the position or the game"):
+        st.caption("FEN (use the copy icon in the corner of the box)")
+        st.code(board.fen(), language=None)
+        st.caption("PGN")
+        st.code(loader.to_pgn(st.session_state["root"].strip(), st.session_state["played"]), language=None)
 
 
 def _show_lines(board, depth: int, count: int) -> None:

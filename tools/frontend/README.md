@@ -24,13 +24,23 @@ fixes it and shows no lines. Nothing is stored: the page keeps no files and has 
   illegal drop snaps back, castling is made by dragging the king, en passant by dragging the pawn, and a promotion
   asks which piece. **Take back** undoes one move; **Reset to start position** starts again. The FEN box always shows
   the position on the board, and the engine's lines update after every move.
+- **Set up position:** switch it on to place pieces from a palette (click a piece, then squares; the cross removes),
+  drag pieces about, drop one off the board or right-click it to remove it, then choose the side to move, who may
+  still castle and an en-passant square. A position that cannot exist is refused with the reasons from the board
+  module (`tboard`), the editor stays so it can be fixed, and the engine is not asked. Switching off keeps the
+  position and plays on from it.
+- **Open a position or a game:** paste a FEN or a PGN, or open a `.pgn`, `.fen` or `.txt` file. The main line is
+  opened; comments, variations, `$` marks and `!?` marks are skipped (the page says when variations were skipped), a
+  `[FEN]` tag starts the game from that position, and only the first game of a file is opened. An illegal move is
+  named by its number. **Links to Lichess, Chess.com or any other site are refused, not fetched.**
+- **Copy:** a FEN box and a PGN box (each has a copy icon); the PGN loads back to the same position and moves.
 - Type or paste a FEN: the position is drawn and the engine's lines are shown with a score (from White's side:
   `+0.31`, `-1.20`, `#3` for a mate in 3 for White) and the line in standard notation.
 - A position that cannot exist (no king, a pawn on the first rank, the side not to move in check, ...) is refused
   with the reasons, and the engine is not asked.
 - Sidebar: engine depth and number of lines.
 
-Placing pieces, PGN input and Human Mode are the next tickets (#59 and #60).
+Human Mode on the page is the next ticket (#60).
 
 ## Modules and tests
 
@@ -40,11 +50,14 @@ Placing pieces, PGN input and Human Mode are the next tickets (#59 and #60).
 | `board_component.py`, `board_frontend/index.html` | the draggable board: a Streamlit component in plain JavaScript, no build step |
 | `engine_lines.py` | starts the engine, asks for N lines at a depth over UCI, returns them; stops the engine afterwards |
 | `config.py` | finds the engine and network |
+| `loader.py` | reads a FEN or the main line of a PGN, and writes a PGN (no Streamlit) |
 | `view.py` | score and line text (no Streamlit) |
 
 ```
 python tools/frontend/test_app.py            # the page, driven by Streamlit's app tester with a stand-in engine answer
 python tools/frontend/test_play.py           # Play moves: drops, take-back, reset, with a stand-in for the board component
+python tools/frontend/test_setup.py          # Set up position, Open, Copy and file upload, with stand-ins for both board modes
+python tools/frontend/test_loader.py         # FEN/PGN reading and writing, with python-chess as the oracle (tests only)
 python tools/frontend/test_engine_lines.py   # the UCI boundary: a scripted engine, and the real engine when present
 python tools/frontend/test_config.py && python tools/frontend/test_view.py   # small pure pieces
 ```
