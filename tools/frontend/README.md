@@ -1,6 +1,6 @@
 # Analysis board (frontend)
 
-A Streamlit page that shows a position and **Engine Mode**'s best lines for it. Decisions: ADR 0006
+A Streamlit page that shows a position with **Engine Mode**'s best lines and, on request, **Human Mode**'s ranked candidates. Decisions: ADR 0006
 (`docs/adr/0006-frontend-is-a-streamlit-analysis-board.md`); words: **Analysis board**, **Set up position**,
 **Play moves** in `GLOSSARY.md`. For study and analysis only: the page says so in every state, and nothing in it
 takes a position from a live game site, a browser extension or the screen.
@@ -11,12 +11,14 @@ takes a position from a live game site, a browser extension or the screen.
 pip install -r tools/frontend/requirements.txt          # into the project's Python environment
 set TACKTIXS_ENGINE=C:\path\to\tacktixs.exe
 set TACKTIXS_NET=C:\path\to\net1.nnue
+set TACKTIXS_MODEL=C:\path\to\model.pt            # the Opponent model, for Human Mode only
 python -m streamlit run tools/frontend/app.py
 ```
 
 The engine and the network are found, in this order, from: the environment variables above; next to the package
-(`tacktixs.exe`, `net1.nnue`); and, for the engine, the `PATH`. If either is missing the page says which setting
-fixes it and shows no lines. Nothing is stored: the page keeps no files and has no account.
+(`tacktixs.exe`, `net1.nnue`, `opponent-model.pt`); and, for the engine, the `PATH`. If the engine or network is
+missing the page says which setting fixes it and shows no lines; if only the model is missing, Engine Mode works and
+Human Mode says what to set. Nothing is stored: the page keeps no files and has no account.
 
 ## What is in this version
 
@@ -38,9 +40,17 @@ fixes it and shows no lines. Nothing is stored: the page keeps no files and has 
   `+0.31`, `-1.20`, `#3` for a mate in 3 for White) and the line in standard notation.
 - A position that cannot exist (no king, a pawn on the first rank, the side not to move in check, ...) is refused
   with the reasons, and the engine is not asked.
-- Sidebar: engine depth and number of lines.
+- **Human Mode:** press **Analyse** to rank the engine's best moves by *practical score* (the expected score against
+  the Opponent model, your own next move included), with *blunder risk*, *Move difficulty* and the chance a player of
+  your rating plays the move, beside Engine Mode's lines. Engine Mode updates after every move; Human Mode runs only
+  when you press Analyse. An answer is kept per position, ratings and settings, so stepping back to a position shows
+  it again at once. The first Analyse loads the model (about 20 s on this laptop's CPU); later ones are faster.
+- Sidebar: engine depth, number of lines (also the number of Human Mode candidates), your rating and the opponent's
+  (default 1500, **Lichess scale**), a switch for Chess.com ratings (a community rule of thumb of +200, said on the
+  page as not an official conversion) and Human Mode's search depth (default 6). There is no time-control box:
+  neither the search nor the Opponent model uses a clock.
 
-Human Mode on the page is the next ticket (#60).
+Packaging for release is #61.
 
 ## Modules and tests
 
@@ -50,12 +60,15 @@ Human Mode on the page is the next ticket (#60).
 | `board_component.py`, `board_frontend/index.html` | the draggable board: a Streamlit component in plain JavaScript, no build step |
 | `engine_lines.py` | starts the engine, asks for N lines at a depth over UCI, returns them; stops the engine afterwards |
 | `config.py` | finds the engine and network |
+| `human_mode.py` | one call to `tools/humanmode`'s ranking with the real engine and model; every failure is one sentence |
 | `loader.py` | reads a FEN or the main line of a PGN, and writes a PGN (no Streamlit) |
 | `view.py` | score and line text (no Streamlit) |
 
 ```
 python tools/frontend/test_app.py            # the page, driven by Streamlit's app tester with a stand-in engine answer
 python tools/frontend/test_play.py           # Play moves: drops, take-back, reset, with a stand-in for the board component
+python tools/frontend/test_human_page.py     # Human Mode on the page: Analyse, cache, ratings, failures, with stand-ins
+python tools/frontend/test_human_mode.py     # the runner: a stand-in assessor, and the real models when present
 python tools/frontend/test_setup.py          # Set up position, Open, Copy and file upload, with stand-ins for both board modes
 python tools/frontend/test_loader.py         # FEN/PGN reading and writing, with python-chess as the oracle (tests only)
 python tools/frontend/test_engine_lines.py   # the UCI boundary: a scripted engine, and the real engine when present
@@ -64,7 +77,7 @@ python tools/frontend/test_config.py && python tools/frontend/test_view.py   # s
 
 The page's one test seam is Streamlit's app tester: the test gives the page a stand-in for the engine call
 (`st.session_state["analysis_provider"]`), so no engine runs; a second stand-in
-(`st.session_state["board_component"]`) reports the drops the browser would. The JavaScript itself (drag, snap-back,
+(`st.session_state["human_provider"]`) answers Human Mode, and a third (`st.session_state["board_component"]`) reports the drops the browser would. The JavaScript itself (drag, snap-back,
 the promotion chooser) is checked by hand in a real browser and recorded in the pull request.
 
 The board component is loaded from `board_frontend/` as it is: there is nothing to build. Edit `index.html`, reload the

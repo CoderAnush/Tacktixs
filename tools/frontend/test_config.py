@@ -32,5 +32,17 @@ class ConfigTests(unittest.TestCase):
             self.assertTrue(any("TACKTIXS_NET" in p for p in found.problems))
 
 
+class ModelConfigTests(unittest.TestCase):
+    def test_the_model_is_named_by_its_variable_and_a_missing_one_is_reported_apart_from_engine_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            model = Path(folder) / "m.pt"
+            model.write_bytes(b"x")
+            self.assertEqual(config.load_config({"TACKTIXS_MODEL": str(model)}).model, model)
+        found = config.load_config({"TACKTIXS_MODEL": r"Z:\no\model.pt"})
+        self.assertIsNone(found.model)
+        self.assertIn("TACKTIXS_MODEL", found.model_problem)
+        self.assertFalse(any("MODEL" in p for p in found.problems))  # Engine Mode does not need it
+
+
 if __name__ == "__main__":
     unittest.main()
