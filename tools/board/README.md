@@ -19,19 +19,38 @@ Squares are numbered as python-chess numbers them (a1 = 0 ... h8 = 63), and two 
 the same on purpose because Human Mode was built on them: `ep_square` records the square behind any
 two-square pawn move, and `fen()` writes an en-passant square only when a legal capture exists.
 
-Scope of this module: moves, FEN, perft. Move notation (SAN), plain-language reasons for an impossible
-position, and game-end detection come with ticket #55.
+More of the interface:
+
+```python
+board.san(move)                   # 'Nbd2', 'exd5', 'O-O', 'a8=Q+', 'Qh4#'
+board.parse_san("Nf3!?")          # the legal move; ValueError if ambiguous, IllegalMove if impossible
+tb.fen_problems(text)             # plain-language reasons the position cannot exist; [] if it can
+board.problems(); board.is_valid()
+board.is_checkmate(); board.is_stalemate(); board.is_insufficient_material()
+board.outcome(claim_draw=True)    # Outcome("checkmate", winner) ... or None while the game goes on
+board.is_repetition(3)            # counts positions reached with push(), not positions found by search
+```
+
+`fen_problems` is for positions that may not exist yet, such as ones a user sets up piece by piece; it also
+says what is wrong with unreadable text. It accepts odd positions that no game could reach, such as a rook
+and a pawn both checking a king, when python-chess does; it refuses what python-chess refuses.
+
+Scope of this module: moves, notation, validity and game end. Nothing imports it yet (ticket #56).
 
 ## Tests
 
-`python test_tboard.py` (about 12 s). They check, through the public interface only:
+`python test_tboard.py`, `test_notation.py`, `test_validity.py` and `test_game_end.py` (about a minute in all).
+They check, through the public interface only:
 
-- the published perft counts for the six reference positions (the start position and the five others; depths 1 to 3 or 4);
-- agreement with **python-chess** on the legal moves, the FEN and check, at every ply of 70 random
-  playouts from the reference positions, of 150 real Lichess games (`C:\data\tacktixs`) and of the
-  fastchess opening book;
-- the per-move perft counts of the Rust engine's `go perft`;
-- hand-checked castling, en passant, promotion, pin, check, mate and stalemate cases;
+- the published perft counts for the six reference positions (depths 1 to 3 or 4);
+- agreement with **python-chess** (tests only) on legal moves, FEN and check at every ply of random playouts,
+  150 real Lichess games and the fastchess opening book; and the per-move perft counts of the Rust engine;
+- notation: 300 real Lichess games (10,000+ moves) are written back exactly as Lichess wrote them, and random
+  playouts match python-chess;
+- validity: hand-checked reasons, and agreement with python-chess's verdict on thousands of deliberately damaged
+  positions (a one-off run of 90,000 over three seeds had no disagreement);
+- game end: hand-checked endings, and agreement with python-chess on random playouts that shuffle to force
+  repetitions and on random material for dead positions;
 - that importing the board loads no GPL chess library.
 
 Some tests skip when the data or the release engine is not on the machine. These Python tests are
