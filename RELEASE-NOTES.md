@@ -87,6 +87,9 @@ What it does:
 - **Open**: paste or open a FEN or a PGN (`.pgn`, `.fen`, `.txt`). The main line is opened; comments,
   variations and marks are skipped, and the page says so.
 - **Copy**: a FEN and a PGN that load back to the same position.
+- **Review game**: marks each move of one side at your rating as Objective best, Practical move, Blunder or Other,
+  with a summary that says these are estimates. It takes about one Analyse per move, runs in the background with a
+  progress bar and a Cancel button, and keeps its result for the browser session only.
 - **Engine Mode** lines (score from White's side) update after each move. **Human Mode** runs when you press
   Analyse (about 20 seconds the first time, which loads the model) and is kept per position, ratings and settings.
 - Ratings default to 1500 on the **Lichess** scale; a switch treats them as Chess.com ratings and adds the community
