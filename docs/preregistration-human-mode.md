@@ -133,6 +133,25 @@ not show a gain for real players. The referee is weaker than the opponent model 
 adjudication are the same net at depth 6, so very deep positional truths are out of reach of the
 scoring. One month of games (2023-06) supplied all the models and positions.
 
+## Settings fixed after the merge of this document and before any acceptance run
+
+These were decided after `recommend()` existed (ticket #23) and **before any acceptance run**, so
+they are part of the design, not deviations. They were chosen for cost, from the time a 15-pair
+pilot took (`--seed 1`, the pilot seed), never from its scores.
+
+- **Human Mode arm settings:** the engine's 3 best moves among those within 0.10 expected score of
+  the best (`candidates=3`, `max_loss=0.10`); the 2 likeliest opponent replies (`reply_mass=0.9`,
+  `max_replies=2`); depth 6 throughout. With the first defaults (5 candidates, 3 replies) the pilot
+  took 56.5 s per pair per worker; with these, 27.3 s. Fewer searches per call is the only change.
+- **Workers:** 6 worker processes, each with its own engines and CPU copies of both models (memory
+  on the 15 GB laptop does not allow many more). The runner records every setting in
+  `manifest.json`.
+- **Secondary analysis 4** (advice taken 0.25 and 0.75) is run with `--limit-per-band 1500`, which
+  keeps the first 1,500 pairs of each band with their original indices and therefore the same
+  positions and seeds as the primary run.
+- **Where the run starts from:** a separate git worktree at the merge commit, so the working tree
+  is clean (`working_tree_dirty: false` in the manifest) and unaffected by later development.
+
 ## Deviations
 
 None so far. (To be filled in by the report for ticket #24.)

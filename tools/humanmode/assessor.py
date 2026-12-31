@@ -37,7 +37,7 @@ class Candidate:
 
 
 class Assessor:
-    def __init__(self, engine, predictor, reply_mass: float = 0.9, max_replies: int = 3,
+    def __init__(self, engine, predictor, reply_mass: float = 0.9, max_replies: int = 2,
                  blunder_map=None) -> None:
         self.engine = engine
         self.predictor = predictor

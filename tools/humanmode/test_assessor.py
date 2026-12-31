@@ -163,6 +163,14 @@ class PracticalScoreTests(unittest.TestCase):
         self.assertEqual(out.practical_score, 0.5)
 
 
+class DefaultCostTests(unittest.TestCase):
+    def test_by_default_only_the_two_likeliest_replies_are_followed(self) -> None:
+        root, engine, model = scenario()
+        assessor.Assessor(engine, model, reply_mass=1.0).assess(root, 1500, 1700, moves=["e2e4"])
+        searched = [fen for fen in engine.asked if fen != root.fen()]
+        self.assertEqual(sorted(searched), sorted([AFTER_E4_E5.fen(), AFTER_E4_C5.fen()]))  # not a6
+
+
 class CandidateSelectionTests(unittest.TestCase):
     def test_moves_much_worse_than_the_best_are_not_candidates(self) -> None:
         root = chess.Board()
