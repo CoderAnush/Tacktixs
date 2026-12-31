@@ -15,6 +15,12 @@ release (ticket #25); it records what was checked on this machine and what was n
   answered a real position. `python-chess` remains in the **tests and the training, data and measuring
   tools** (the Opponent model's data preparation, the referee, the simulated user, the blunder validation),
   which are not in the package.
+- **The analysis board (`tools/frontend`, tickets #57 and #58):** Streamlit (Apache-2.0) is the one new dependency.
+  The draggable board is Tacktixs's own code (`board_frontend/index.html`, plain JavaScript and CSS, MIT): no
+  board library, no JavaScript package and no build step. Pieces are Unicode text glyphs, so there are no piece
+  image files and no image licence to carry. (ADR 0006 expected a third-party board library and a Node build step;
+  writing the board ourselves removed both, and the licence question with them. The chessground library was
+  rejected on licence grounds: it is GPL-3.0.)
 - **Other libraries, tooling only (not in the engine):** PyTorch (BSD-3-Clause), NumPy (BSD-3-Clause),
   pyarrow (Apache-2.0), matplotlib (matplotlib licence), `bullet` NNUE trainer (MIT, ADR 0003),
   fastchess (test runner) and the akimbo engine (used only as a separate opponent process in rating

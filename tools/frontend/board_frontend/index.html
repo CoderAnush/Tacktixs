@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tacktixs board</title>
+<!-- A chessboard drawn and dragged with plain DOM events. No library, no image files: pieces are text glyphs. MIT, like the
+     rest of Tacktixs. It only offers moves the page says are legal (the `legal` argument); the page checks them again. -->
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; font-family: system-ui, sans-serif; }
+  #wrap { position: relative; width: min(100%, 480px); margin: 0 auto; user-select: none; -webkit-user-select: none; }
+  #board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: 100%; aspect-ratio: 1; touch-action: none;
+           border: 2px solid #5c4a37; box-sizing: border-box; }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center; line-height: 1; overflow: hidden; }
+  .light { background: #f0d9b5; } .dark { background: #b58863; }
+  .sq.last { box-shadow: inset 0 0 0 100px rgba(255, 215, 0, 0.35); }
+  .sq.selected { box-shadow: inset 0 0 0 100px rgba(40, 160, 70, 0.45); }
+  .sq.target::after { content: ""; position: absolute; width: 28%; height: 28%; border-radius: 50%; background: rgba(20, 80, 30, 0.45); }
+  .sq.target.occupied::after { width: 86%; height: 86%; background: transparent; border: 5px solid rgba(20, 80, 30, 0.45); box-sizing: border-box; }
+  .piece { pointer-events: none; font-family: "Segoe UI Symbol", "DejaVu Sans", "Noto Sans Symbols2", sans-serif; }
+  .piece.w { color: #fdfdfd; -webkit-text-stroke: 1.5px #222; paint-order: stroke fill; }
+  .piece.b { color: #1b1b1b; -webkit-text-stroke: 1px #eee; paint-order: stroke fill; }
+  .coord { position: absolute; font-size: 10px; color: #4a3a2a; pointer-events: none; font-family: system-ui, sans-serif; }
+  .coord.file { right: 2px; bottom: 1px; } .coord.rank { left: 2px; top: 1px; }
+  #ghost { position: fixed; pointer-events: none; z-index: 10; display: none; transform: translate(-50%, -50%); }
+  #promo { position: absolute; z-index: 20; display: none; background: #fff; border: 2px solid #5c4a37; border-radius: 6px; padding: 4px; gap: 4px; }
+  #promo button.piece { pointer-events: auto; }
+  #promo button { font-size: 34px; width: 52px; height: 52px; cursor: pointer; border: 1px solid #999; background: #f6f6f6; border-radius: 4px; }
+  #promo button:hover { background: #dfeedd; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="board" role="application" aria-label="Chess board: drag a piece, or click a piece and then a square"></div>
+  <div id="promo"></div>
+</div>
+<div id="ghost" class="piece"></div>
+<script>
+"use strict";
+const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F\uFE0E" };
+const FILES = "abcdefgh";
+const boardEl = document.getElementById("board"), ghostEl = document.getElementById("ghost"), promoEl = document.getElementById("promo");
+
+let fen = "", legalFrom = new Map(), lastMove = null;
+let selected = null, drag = null, pieces = new Map();
+
+function send(type, data) { window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*"); }
+function setHeight() { send("streamlit:setFrameHeight", { height: Math.ceil(boardEl.getBoundingClientRect().height) + 8 }); }
+
+function parseFen(text) {
+  const map = new Map(); const rows = text.split(" ")[0].split("/");
+  rows.forEach((row, i) => { let file = 0;
+    for (const ch of row) { if (/\d/.test(ch)) file += Number(ch); else { map.set(FILES[file] + (8 - i), ch); file += 1; } } });
+  return map;
+}
+function squareName(index) { return FILES[index % 8] + (8 - Math.floor(index / 8)); }   // index 0 = a8 (top left)
+
+function render() {
+  boardEl.textContent = "";
+  const cell = boardEl.getBoundingClientRect().width / 8;
+  const targets = new Set(selected ? (legalFrom.get(selected) || []).map(u => u.slice(2, 4)) : []);
+  for (let i = 0; i < 64; i++) {
+    const name = squareName(i), file = i % 8, rank = 8 - Math.floor(i / 8);
+    const sq = document.createElement("div");
+    sq.className = "sq " + ((file + rank) % 2 === 1 ? "light" : "dark");
+    sq.dataset.square = name;
+    if (lastMove && (name === lastMove.slice(0, 2) || name === lastMove.slice(2, 4))) sq.classList.add("last");
+    if (name === selected) sq.classList.add("selected");
+    const ch = pieces.get(name);
+    if (targets.has(name)) { sq.classList.add("target"); if (ch) sq.classList.add("occupied"); }
+    if (ch) {
+      const p = document.createElement("span");
+      p.className = "piece " + (ch === ch.toUpperCase() ? "w" : "b");
+      p.style.fontSize = Math.round(cell * 0.82) + "px";
+      p.textContent = GLYPH[ch.toLowerCase()];
+      if (drag && drag.from === name) p.style.opacity = "0.25";
+      sq.appendChild(p);
+    }
+    if (rank === 1) { const c = document.createElement("span"); c.className = "coord file"; c.textContent = FILES[file]; sq.appendChild(c); }
+    if (file === 0) { const c = document.createElement("span"); c.className = "coord rank"; c.textContent = String(rank); sq.appendChild(c); }
+    boardEl.appendChild(sq);
+  }
+}
+
+function squareAtPoint(x, y) {
+  const r = boardEl.getBoundingClientRect();
+  if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) return null;
+  const file = Math.floor((x - r.left) / (r.width / 8)), row = Math.floor((y - r.top) / (r.height / 8));
+  return FILES[Math.min(7, file)] + (8 - Math.min(7, row));
+}
+
+function emit(uci) {
+  selected = null; hidePromo(); render();
+  send("streamlit:setComponentValue", { value: { move: uci, id: Date.now() + "-" + Math.random().toString(36).slice(2) }, dataType: "json" });
+}
+function hidePromo() { promoEl.style.display = "none"; promoEl.textContent = ""; }
+
+function tryMove(from, to) {
+  const options = (legalFrom.get(from) || []).filter(u => u.slice(2, 4) === to);
+  if (options.length === 0) { selected = null; hidePromo(); render(); return; }          // illegal drop: snap back
+  if (options.length === 1) { emit(options[0]); return; }
+  // several options for one square pair: a promotion
+  const mover = pieces.get(from) === pieces.get(from).toUpperCase() ? "w" : "b";
+  hidePromo();
+  for (const u of ["q", "r", "b", "n"]) {
+    if (!options.includes(from + to + u)) continue;
+    const button = document.createElement("button");
+    button.className = "piece " + mover; button.textContent = GLYPH[u]; button.title = "Promote to " + ({ q: "queen", r: "rook", b: "bishop", n: "knight" })[u];
+    button.addEventListener("click", () => emit(from + to + u));
+    promoEl.appendChild(button);
+  }
+  const r = boardEl.getBoundingClientRect(), file = FILES.indexOf(to[0]);
+  promoEl.style.left = Math.min(Math.max(0, file * r.width / 8), r.width - 4 * 60) + "px";
+  promoEl.style.top = to[1] === "8" ? "0px" : (r.height - 62) + "px";
+  promoEl.style.display = "flex";
+}
+
+boardEl.addEventListener("pointerdown", (e) => {
+  hidePromo();
+  const sq = squareAtPoint(e.clientX, e.clientY);
+  if (!sq) return;
+  if (selected && selected !== sq && (legalFrom.get(selected) || []).some(u => u.slice(2, 4) === sq)) { tryMove(selected, sq); return; }
+  if (legalFrom.has(sq)) {
+    selected = sq; drag = { from: sq };
+    const ch = pieces.get(sq);
+    ghostEl.className = "piece " + (ch === ch.toUpperCase() ? "w" : "b");
+    ghostEl.textContent = GLYPH[ch.toLowerCase()];
+    ghostEl.style.fontSize = Math.round(boardEl.getBoundingClientRect().width / 8 * 0.95) + "px";
+    ghostEl.style.left = e.clientX + "px"; ghostEl.style.top = e.clientY + "px"; ghostEl.style.display = "block";
+    try { boardEl.setPointerCapture(e.pointerId); } catch (err) { /* older browsers: events still arrive inside the frame */ }
+  } else { selected = null; }
+  render();
+});
+boardEl.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  ghostEl.style.left = e.clientX + "px"; ghostEl.style.top = e.clientY + "px";
+});
+function finishDrag(e, cancelled) {
+  if (!drag) return;
+  const from = drag.from; drag = null; ghostEl.style.display = "none";
+  const to = cancelled ? null : squareAtPoint(e.clientX, e.clientY);
+  if (to && to !== from) tryMove(from, to);   // dropped elsewhere: tryMove emits a legal move or snaps back
+  else render();                              // a click on the piece: keep it selected so the next click can move it
+}
+boardEl.addEventListener("pointerup", (e) => finishDrag(e, false));
+boardEl.addEventListener("pointercancel", (e) => finishDrag(e, true));
+
+window.addEventListener("message", (event) => {
+  if (!event.data || event.data.type !== "streamlit:render") return;
+  const args = event.data.args || {};
+  const changed = args.fen !== fen;
+  fen = args.fen || ""; lastMove = args.last_move || null;
+  legalFrom = new Map();
+  for (const u of (args.legal || [])) { const from = u.slice(0, 2); if (!legalFrom.has(from)) legalFrom.set(from, []); legalFrom.get(from).push(u); }
+  pieces = parseFen(fen);
+  if (changed) { selected = null; drag = null; hidePromo(); }
+  render(); setHeight();
+});
+window.addEventListener("resize", () => { render(); setHeight(); });
+send("streamlit:componentReady", { apiVersion: 1 });
+</script>
+</body>
+</html>
