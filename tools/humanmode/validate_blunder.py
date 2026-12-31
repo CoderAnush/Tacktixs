@@ -33,6 +33,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "opponent"))
 import encoding as enc  # noqa: E402
+import encoding_tools as enct  # noqa: E402  (python-chess: tooling only)
 import evaluate as ev  # noqa: E402
 import model as mdl  # noqa: E402
 
@@ -110,7 +111,7 @@ def main() -> None:
     if labels_path.exists():
         scores = pickle.loads(labels_path.read_bytes())
     else:
-        jobs = [(int(i), enc.board_from_encoding(test["pieces"][i], int(test["castle"][i]),
+        jobs = [(int(i), enct.board_from_encoding(test["pieces"][i], int(test["castle"][i]),
                                                   int(test["ep"][i])).fen()) for i in rows]
         scores, started = {}, time.time()
         with ProcessPoolExecutor(args.workers, initializer=_init,

@@ -238,6 +238,35 @@ class EngineOracleTests(unittest.TestCase):
             self.assertEqual(tb.divide(tb.Board(fen), 3), theirs, name)
 
 
+class HumanModeInterfaceTests(unittest.TestCase):
+    """The few names Human Mode and the opponent-model encoding use (ticket #56)."""
+
+    def test_a_game_can_be_played_in_san_and_reports_when_it_is_over(self) -> None:
+        board = tb.Board()
+        for san in ("f3", "e5", "g4", "Qh4#"):
+            board.push_san(san)
+        self.assertTrue(board.is_game_over())
+        self.assertFalse(tb.Board().is_game_over())
+        self.assertTrue(tb.Board("4k3/8/8/8/8/8/8/4K3 w - - 0 1").is_game_over())  # bare kings: a dead position
+
+    def test_a_move_names_its_squares_the_way_the_model_encoding_reads_them(self) -> None:
+        move = tb.Move.from_uci("e7e8n")
+        self.assertEqual((move.from_square, move.to_square, move.promotion), (52, 60, 2))
+
+    def test_an_impossible_position_can_be_read_to_be_described(self) -> None:
+        with self.assertRaises(tb.InvalidFen):
+            tb.Board("8/8/8/8/8/8/8/4k3 w - - 0 1")
+        board = tb.Board.lenient("8/8/8/8/8/8/8/4k3 w - - 0 1")
+        self.assertEqual(board.problems(), ["White has no king."])
+
+    def test_en_passant_counts_only_when_the_capture_can_really_be_made(self) -> None:
+        board = tb.Board()
+        board.push_san("e4")
+        self.assertFalse(board.has_legal_en_passant())
+        capturable = tb.Board("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1")
+        self.assertTrue(capturable.has_legal_en_passant())
+
+
 class LicenceRuleTests(unittest.TestCase):
     def test_importing_the_board_loads_no_gpl_chess_library(self) -> None:
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import tboard; tboard.Board().legal_moves(); "

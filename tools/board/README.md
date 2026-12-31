@@ -35,7 +35,7 @@ board.is_repetition(3)            # counts positions reached with push(), not po
 says what is wrong with unreadable text. It accepts odd positions that no game could reach, such as a rook
 and a pawn both checking a king, when python-chess does; it refuses what python-chess refuses.
 
-Scope of this module: moves, notation, validity and game end. Nothing imports it yet (ticket #56).
+Scope of this module: moves, notation, validity and game end. Human Mode runs on it (ticket #56): `recommend`, the assessor, the predictor, `uci_client` and `uci_front`.
 
 ## Tests
 

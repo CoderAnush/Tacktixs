@@ -56,7 +56,7 @@ python tools/humanmode/recommend.py --fen "<FEN>" --my-rating 1500 --opponent-ra
 
 It also speaks UCI (`tools/humanmode/uci_front.py`) with `PlayerRating`, `OpponentRating`, `RatingScale` and `TimeControl` options for use in a chess GUI. Setup, limits and what was and was not measured: `RELEASE-NOTES.md` and `tools/humanmode/README.md`. The acceptance test was written down before it was run: `docs/preregistration-human-mode.md`. Ratings are Lichess ratings. Study and analysis only, never during live rated games.
 
-Note: Human Mode's Python code uses `python-chess` (GPL-3.0); see `docs/data-licences.md` for why that is an open question.
+Human Mode runs on its own small clean-room board (`tools/board`), so the package needs only `torch` and `numpy` and contains no GPL code. `python-chess` is used in tests and data tooling only; see `docs/data-licences.md`.
 
 ## Where things are
 

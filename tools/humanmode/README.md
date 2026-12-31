@@ -118,7 +118,25 @@ python test_practical.py && python test_calibration.py && python test_validation
 ```
 
 The model weights and the position arrays stay under `C:\data\tacktixs` (ADR 0005); only the small
-result files are in `artifacts/`. `python-chess` is used in this tooling only.
+result files are in `artifacts/`. `python-chess` is used in the **calibration, validation, referee and
+simulation tooling and in tests only**. The run-time path (`recommend.py`, `assessor.py`, `predictor.py`,
+`uci_client.py`, `uci_front.py` and `tools/opponent/encoding.py`) imports no chess library; it uses the
+clean-room board in `tools/board`.
+
+## Human Mode did not change when the board did (ticket #56)
+
+`record_baseline.py` was run on the commit before the change and wrote `artifacts/recommend-baseline.json`: the
+opponent model's move probabilities for 40 positions and the complete `recommend()` answer for 22 (castling,
+en passant, promotion, a lone legal move, a check, and real Lichess positions) at a spread of ratings, with the
+engine at depth 6. `test_baseline.py` replays it on whatever is checked out: moves, rankings, centipawns and SAN
+must be identical, probabilities equal to six places (the two boards list legal moves in a different order and the
+model's float32 softmax moves in its last bit, measured at 1.2e-7 from the order alone). It also checks that
+`encoding.py` gives the same board encoding and move indices as python-chess on every ply of 12 real games and the
+special positions, and that the run-time modules import no chess library.
+
+```
+python test_baseline.py        # about a minute; the recorded-answers class needs the engine, net and model
+```
 
 # Simulated matches and the referee (ticket #22)
 

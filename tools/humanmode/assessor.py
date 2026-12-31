@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import chess
 
 import practical as pr
 
@@ -45,7 +44,7 @@ class Assessor:
         self.max_replies = max_replies
         self.blunder_map = blunder_map  # optional (chance, mover_elo) -> recalibrated chance
 
-    def assess(self, board: chess.Board, my_elo: int, opp_elo: int,
+    def assess(self, board, my_elo: int, opp_elo: int,
                moves: list[str] | None = None, top: int = 5,
                max_loss: float | None = None) -> list[Candidate]:
         """Assess `moves`, or the engine's `top` moves that lose at most `max_loss` expected score."""
@@ -68,7 +67,7 @@ class Assessor:
                                  play[move], find, risk, pr.move_difficulty(find, risk)))
         return out
 
-    def _line(self, board: chess.Board, move: str, my_elo: int, opp_elo: int) -> tuple[float, float]:
+    def _line(self, board, move: str, my_elo: int, opp_elo: int) -> tuple[float, float]:
         """(blunder risk, practical score) of the line the move begins."""
         me = board.turn
         after = board.copy()
@@ -94,7 +93,7 @@ class Assessor:
         mass = sum(q for q, _ in values)
         return pr.line_blunder_risk(followups), sum(q * v for q, v in values) / mass if mass > 0 else 0.5
 
-    def _next_turn(self, board: chess.Board, my_elo: int, opp_elo: int) -> tuple[float, float]:
+    def _next_turn(self, board, my_elo: int, opp_elo: int) -> tuple[float, float]:
         """The player's blunder chance and expected score when it is their turn in `board`."""
         scores = self.engine.score_all_moves(board.fen())
         probs = self.predictor.probabilities(board, my_elo, opp_elo)
@@ -106,7 +105,7 @@ class Assessor:
         return (self.blunder_map(chance, my_elo) if self.blunder_map else chance), value
 
 
-def _result_for(board: chess.Board, me: chess.Color) -> float:
+def _result_for(board, me: bool) -> float:
     outcome = board.outcome()
     if outcome is None or outcome.winner is None:
         return 0.5

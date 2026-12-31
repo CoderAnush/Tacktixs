@@ -79,6 +79,14 @@ class Move:
     to_sq: int
     promotion: int | None = None
 
+    @property
+    def from_square(self) -> int:  # the names python-chess uses, so code shared with it needs no branches
+        return self.from_sq
+
+    @property
+    def to_square(self) -> int:
+        return self.to_sq
+
     def uci(self) -> str:
         return square_name(self.from_sq) + square_name(self.to_sq) + (_LETTER_OF[self.promotion] if self.promotion else "")
 
@@ -196,6 +204,11 @@ class Board:
         return board
 
     # ---- reading the position ------------------------------------------------------------
+    @classmethod
+    def lenient(cls, fen: str) -> "Board":
+        """Read a position that may be impossible (no king, two kings); `problems()` then says what is wrong."""
+        return cls._unchecked(fen)
+
     def piece_at(self, square: int) -> Piece | None:
         code = self.squares[square]
         return Piece(_TYPE[code], code <= 6) if code else None
@@ -561,6 +574,9 @@ class Board:
                 return Outcome("threefold repetition", None)
         return None
 
+    def is_game_over(self, claim_draw: bool = False) -> bool:
+        return self.outcome(claim_draw=claim_draw) is not None
+
     def can_claim_fifty_moves(self) -> bool:
         """A player may claim once fifty moves each have passed, or by announcing a move that makes it so."""
         if self.halfmove_clock < 99:
@@ -654,6 +670,15 @@ class Board:
         return found[0]
 
     # ---- writing the position --------------------------------------------------------------------
+    def push_san(self, text: str) -> Move:
+        move = self.parse_san(text)
+        self.push(move)
+        return move
+
+    def has_legal_en_passant(self) -> bool:
+        """Is there an en-passant capture the side to move may really make?"""
+        return self._has_legal_ep()
+
     def _has_legal_ep(self) -> bool:
         if self.ep_square is None:
             return False

@@ -11,7 +11,6 @@ import json
 import sys
 from pathlib import Path
 
-import chess
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "opponent"))
@@ -40,7 +39,7 @@ class OpponentPredictor:
         return float(self.calibration["bands"].get(band, self.calibration["overall"]))
 
     @torch.no_grad()
-    def probabilities(self, board: chess.Board, mover_elo: int, opp_elo: int) -> dict[str, float]:
+    def probabilities(self, board, mover_elo: int, opp_elo: int) -> dict[str, float]:
         pieces, castle, ep = enc.encode_board(board)
         logits = self.model(
             torch.from_numpy(pieces)[None].to(self.device),

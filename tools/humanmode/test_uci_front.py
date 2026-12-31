@@ -12,7 +12,8 @@ import sys
 import unittest
 from pathlib import Path
 
-import chess
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import tboard as tb  # noqa: E402
 
 import uci_front
 from test_assessor import FakeEngine, FakePredictor, scenario
@@ -29,14 +30,14 @@ class CompletePredictor(FakePredictor):
 
     def probabilities(self, board, mover_elo, opp_elo):
         recorded = super().probabilities(board, mover_elo, opp_elo)
-        return {m.uci(): recorded.get(m.uci(), 0.0) for m in board.legal_moves}
+        return {m.uci(): recorded.get(m.uci(), 0.0) for m in board.legal_moves()}
 
 
 def fake_factory(model_holder=None):
     def build(options):
         root, engine, model = scenario()
         model = CompletePredictor(model.table) if not model_holder else model
-        model.table[root.fen()] = {**{m.uci(): 0.0 for m in root.legal_moves}, **model.table[root.fen()]}
+        model.table[root.fen()] = {**{m.uci(): 0.0 for m in root.legal_moves()}, **model.table[root.fen()]}
         if model_holder is not None:
             model_holder.append(model)
         return asr.Assessor(engine, model, reply_mass=0.9)
@@ -99,7 +100,7 @@ class GoTests(unittest.TestCase):
         self.assertRegex(infos[0], r"^info depth \d+ multipv 1 score cp -?\d+ pv [a-h][1-8][a-h][1-8]")
         best = lines[-1]
         self.assertTrue(best.startswith("bestmove "))
-        self.assertIn(chess.Move.from_uci(best.split()[1]), chess.Board().legal_moves)
+        self.assertIn(tb.Move.from_uci(best.split()[1]), tb.Board().legal_moves())
         self.assertEqual(best.split()[1], infos[0].split(" pv ")[1])  # the first line is the best move
 
     def test_each_candidate_has_a_readable_line_with_its_estimates(self) -> None:
@@ -111,7 +112,7 @@ class GoTests(unittest.TestCase):
 
     def test_moves_after_the_position_are_played_before_the_advice(self) -> None:
         lines = talk(["position startpos moves e2e4", "go", "quit"])
-        self.assertIn(lines[-1].split()[1], {m.uci() for m in _after("e2e4").legal_moves})
+        self.assertIn(lines[-1].split()[1], {m.uci() for m in _after("e2e4").legal_moves()})
 
     def test_a_fen_position_is_accepted(self) -> None:
         fen = _after("e2e4").fen()
@@ -160,11 +161,11 @@ class GoTests(unittest.TestCase):
 
     def test_ucinewgame_resets_the_position(self) -> None:
         lines = talk(["position startpos moves e2e4", "ucinewgame", "go", "quit"])
-        self.assertIn(chess.Move.from_uci(lines[-1].split()[1]), chess.Board().legal_moves)
+        self.assertIn(tb.Move.from_uci(lines[-1].split()[1]), tb.Board().legal_moves())
 
 
-def _after(*moves: str) -> chess.Board:
-    board = chess.Board()
+def _after(*moves: str) -> tb.Board:
+    board = tb.Board()
     for move in moves:
         board.push_uci(move)
     return board
@@ -184,7 +185,7 @@ class RealProcessTests(unittest.TestCase):
         self.assertIn("uciok", lines)
         self.assertIn("readyok", lines)
         best = next(l for l in lines if l.startswith("bestmove")).split()[1]
-        self.assertIn(chess.Move.from_uci(best), _after("e2e4", "e7e5", "g1f3").legal_moves)
+        self.assertIn(tb.Move.from_uci(best), _after("e2e4", "e7e5", "g1f3").legal_moves())
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
