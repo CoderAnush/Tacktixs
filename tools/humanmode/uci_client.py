@@ -1,4 +1,4 @@
-"""A small UCI client: the engine's score for every legal move of a position.
+"""A small UCI client: the engine's score for every legal move of a position, or its best move.
 
 It runs the Tacktixs engine as a separate process (the UCI boundary), asks for MultiPV equal to
 the number of legal moves and a fixed depth, and reads back the last completed depth, in which
@@ -76,6 +76,18 @@ class Engine:
         if not complete:
             raise RuntimeError(f"no completed depth for {fen}")
         return by_depth[max(complete)]
+
+    def best_move(self, fen: str) -> tuple[str, int]:
+        """The engine's choice at the configured depth and its score (centipawns, mover's side)."""
+        board = chess.Board(fen)
+        legal = list(board.legal_moves)
+        if not legal:
+            raise ValueError(f"no legal moves in {fen}")
+        if len(legal) == 1:
+            return legal[0].uci(), self._score_forced_move(board)
+        by_depth = self._search(fen, 1, self.depth)
+        move, cp = next(iter(by_depth[max(by_depth)].items()))
+        return move, cp
 
     def _score_forced_move(self, board: chess.Board) -> int:
         """The engine plays a lone legal move without searching, so score the position after it."""

@@ -8,6 +8,7 @@ Usage
 -----
     python train.py <data_dir> <out_dir> [--steps 40000] [--batch 2048] [--channels 128]
         [--blocks 8] [--lr 2e-3] [--max-train 60000000] [--seed 1] [--init model.pt]
+        [--train-dir DIR] [--val-dir DIR] [--test-dir DIR]
 """
 from __future__ import annotations
 
@@ -62,7 +63,7 @@ def learning_rate(step: int, steps: int, peak: float, warmup: int = 500) -> floa
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("data_dir", type=Path)
+    ap.add_argument("data_dir", type=Path, help="holds train/, val/ and test/ unless overridden below")
     ap.add_argument("out_dir", type=Path)
     ap.add_argument("--steps", type=int, default=40_000)
     ap.add_argument("--batch", type=int, default=2048)
@@ -76,6 +77,9 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=5_000)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--init", type=Path, help="continue from the weights in this model.pt")
+    ap.add_argument("--train-dir", type=Path, help="train on this folder instead of <data_dir>/train")
+    ap.add_argument("--val-dir", type=Path, help="validate on this folder instead of <data_dir>/val")
+    ap.add_argument("--test-dir", type=Path, help="test on this folder instead of <data_dir>/test")
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "config.json").write_text(json.dumps(vars(args), indent=2, default=str))
@@ -83,8 +87,8 @@ def main() -> None:
     torch.manual_seed(args.seed)
     device = torch.device("cuda")
     started = time.time()
-    train = ev.load_split(args.data_dir / "train", args.max_train)
-    val = ev.load_split(args.data_dir / "val", args.max_eval, args.seed)
+    train = ev.load_split(args.train_dir or args.data_dir / "train", args.max_train)
+    val = ev.load_split(args.val_dir or args.data_dir / "val", args.max_eval, args.seed)
     probe = {k: v[np.random.default_rng(0).permutation(len(val["move"]))[:200_000]]
              for k, v in val.items()}  # a fixed random sample of val, for the periodic check
     print(f"train {len(train['move']):,} positions, val {len(val['move']):,} "
@@ -132,7 +136,7 @@ def main() -> None:
     train_seconds = time.time() - train_started
     model.eval()
     report = ev.evaluate(predict, val, 4096, device)
-    test = ev.load_split(args.data_dir / "test", args.max_eval, args.seed)
+    test = ev.load_split(args.test_dir or args.data_dir / "test", args.max_eval, args.seed)
     test_report = ev.evaluate(predict, test, 4096, device)
     metrics = {
         "parameters": mdl.parameter_count(model),

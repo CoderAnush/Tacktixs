@@ -1,0 +1,40 @@
+{
+  "started": "2026-12-31 11:38:59",
+  "git_commit": "dc3c665d697e62e055de674af57d89c2f07e136a",
+  "python": "3.12.10",
+  "args": {
+    "out_dir": "C:\\data\\tacktixs\\humanmode\\smoke\\positive",
+    "referee": "C:\\data\\tacktixs\\referee\\r96x6\\model.pt",
+    "opponent": "C:\\data\\tacktixs\\opponent\\full-64x8-stage2\\model.pt",
+    "positions": "C:\\data\\tacktixs\\data\\referee\\referee",
+    "engine": "C:\\data\\tacktixs\\target\\release\\tacktixs.exe",
+    "net": "C:\\data\\tacktixs\\nets\\big512\\net1.nnue",
+    "arm": "engine:2",
+    "baseline": "engine:6",
+    "bands": "[1100, 1500, 1900]",
+    "pairs_per_band": "30",
+    "seed": "1",
+    "workers": "4",
+    "adjudicate_depth": "6",
+    "max_plies": "160",
+    "advice_taken": "0.5"
+  },
+  "rules": {
+    "max_plies": 160,
+    "win_cp": 800,
+    "win_streak": 3,
+    "cap_cp": 300,
+    "advice_taken": 0.5
+  },
+  "referee": {
+    "referee_sha256": "72b92aadad24d0a02f1fca23ae2cb215b070ab25dda1b3ae9213d36ba948b8b1",
+    "opponent_sha256": "860c48a6624d2e820eb469628df09fa0f45a79ed5d7efd9179b779136a4cf47c",
+    "trained_on": "C:\\data\\tacktixs\\data\\referee\\referee",
+    "channels": 96,
+    "blocks": 6
+  },
+  "engine_sha256": "03542dbae6ec10435e8731b0ef12254249a6a13f0fb3893eb174839d05b411ce",
+  "net_sha256": "3a90687ec3402de42faaf5fc13c133df114c52bdbdb3c483855919dc01ff45a6",
+  "pairs": 90,
+  "already_done": 0
+}
