@@ -1,0 +1,63 @@
+"""Where the analysis board finds the engine and its network: configuration, never hard-coded paths.
+
+Order, for each of the two files: an environment variable, then next to the package (the release layout), then
+(the engine only) the PATH. `Config.problems` says in words what is missing and where it looked.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ENGINE_VARIABLE = "TACKTIXS_ENGINE"
+NET_VARIABLE = "TACKTIXS_NET"
+
+
+@dataclass(frozen=True)
+class Config:
+    engine: Path | None
+    net: Path | None
+    problems: tuple[str, ...] = field(default=())
+
+
+def _beside_the_package() -> list[Path]:
+    # release layout: <package>/frontend/config.py with tacktixs.exe in <package>; the repository: two levels up
+    return [HERE.parent, HERE.parents[1]]
+
+
+def load_config(env=None) -> Config:
+    env = os.environ if env is None else env
+    problems: list[str] = []
+
+    engine = None
+    named = env.get(ENGINE_VARIABLE, "").strip()
+    if named:
+        engine = Path(named)
+        if not engine.is_file():
+            problems.append(f"{ENGINE_VARIABLE} points at {engine}, which is not a file.")
+            engine = None
+    else:
+        candidates = [folder / name for folder in _beside_the_package() for name in ("tacktixs.exe", "tacktixs")]
+        engine = next((p for p in candidates if p.is_file()), None)
+        if engine is None:
+            on_path = shutil.which("tacktixs")
+            engine = Path(on_path) if on_path else None
+        if engine is None:
+            problems.append(f"The engine was not found. Set {ENGINE_VARIABLE} to the path of tacktixs.exe, or put it "
+                            "next to the package or on the PATH.")
+
+    net = None
+    named = env.get(NET_VARIABLE, "").strip()
+    if named:
+        net = Path(named)
+        if not net.is_file():
+            problems.append(f"{NET_VARIABLE} points at {net}, which is not a file.")
+            net = None
+    else:
+        net = next((p for p in (folder / "net1.nnue" for folder in _beside_the_package()) if p.is_file()), None)
+        if net is None:
+            problems.append(f"The network was not found. Set {NET_VARIABLE} to the path of net1.nnue, or put it next "
+                            "to the package.")
+    return Config(engine, net, tuple(problems))
