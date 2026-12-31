@@ -60,7 +60,7 @@ Human Mode runs on its own small clean-room board (`tools/board`), so the packag
 
 ## Analysis board
 
-A local web page (Streamlit) to study positions: drag pieces to play moves, set up any position, open or paste a FEN or a PGN (main line), copy the FEN and PGN, see Engine Mode's best lines after every move, and press **Analyse** for Human Mode's ranked candidates beside them. It is for study and analysis only. It does **not** read games from Lichess or Chess.com links, other windows or the screen, has no time-control setting (neither engine nor model uses a clock), and stores nothing: the only way out is the copy boxes.
+A local web page (Streamlit) to study positions: drag pieces to play moves, set up any position, open or paste a FEN or a PGN (main line), copy the FEN and PGN, see Engine Mode's best lines after every move, press **Analyse** for Human Mode's ranked candidates beside them, and review a whole game at your rating in the background. It is for study and analysis only. It does **not** read games from Lichess or Chess.com links, other windows or the screen, has no time-control setting (neither engine nor model uses a clock), and stores nothing: the only way out is the copy boxes.
 
 ```
 pip install -r tools/frontend/requirements.txt

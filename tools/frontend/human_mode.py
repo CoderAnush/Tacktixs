@@ -82,3 +82,28 @@ def run(fen, my_rating, opponent_rating, *, scale: str = "lichess", candidates: 
         close = getattr(assessor, "close", None)
         if close is not None:
             close()
+
+
+def run_review(root, moves, white, my_rating, opponent_rating, *, scale: str = "lichess", candidates: int = 3,
+               depth: int = 6, engine=None, net=None, model=None, assessor=None,
+               cancel=lambda: False, progress=lambda done, total: None):
+    """Review one side's moves of a game (see game_review.py) with one engine for the whole job, closed at the end."""
+    import game_review
+    owned = assessor is None
+    try:
+        if owned:
+            _check_files(engine, net, model)
+            assessor = _Real(Path(engine), Path(net), Path(model), depth)
+        return game_review.review_game(root, moves, white, my_rating, opponent_rating, assessor=assessor, scale=scale,
+                                       candidates=candidates, cancel=cancel, progress=progress)
+    except (HumanModeError, game_review.Cancelled):
+        raise
+    except ValueError as error:
+        raise HumanModeError(str(error)) from None
+    except Exception as error:  # noqa: BLE001
+        raise HumanModeError(f"Game review failed: {type(error).__name__}: {error}") from error
+    finally:
+        close = getattr(assessor, "close", None)
+        if close is not None:
+            close()
+

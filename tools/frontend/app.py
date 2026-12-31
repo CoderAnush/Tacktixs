@@ -21,6 +21,7 @@ for folder in (HERE, HERE.parent / "board"):
 import board_component  # noqa: E402
 import config  # noqa: E402
 import engine_lines  # noqa: E402
+import game_review  # noqa: E402
 import human_mode  # noqa: E402
 import loader  # noqa: E402
 import tboard as tb  # noqa: E402
@@ -278,6 +279,13 @@ def main() -> None:
     if board is not None and outcome is None:
         with human:
             _show_human(board, my_rating, opponent_rating, "chesscom" if chesscom else "lichess", count, human_depth)
+    _review_panel(my_rating, opponent_rating, "chesscom" if chesscom else "lichess", count, human_depth)
+
+
+def _human_files():
+    """(settings, what is missing) for the engine, network and Opponent model that Human Mode and the review need."""
+    settings = config.load_config()
+    return settings, list(settings.problems) + ([settings.model_problem] if settings.model_problem else [])
 
 
 def _show_human(board, my_rating: int, opponent_rating: int, scale: str, count: int, depth: int) -> None:
@@ -285,8 +293,7 @@ def _show_human(board, my_rating: int, opponent_rating: int, scale: str, count: 
     provider = st.session_state.get("human_provider")  # the page's Human Mode seam: tests give it a stand-in answer
     ready, settings = True, None
     if provider is None:
-        settings = config.load_config()
-        missing = list(settings.problems) + ([settings.model_problem] if settings.model_problem else [])
+        settings, missing = _human_files()
         if missing:
             st.warning("Human Mode is not set up:\n\n" + "\n".join(f"- {p}" for p in missing))
             ready = False
@@ -321,6 +328,113 @@ def _show_human(board, my_rating: int, opponent_rating: int, scale: str, count: 
                "Move difficulty": f"{c.difficulty:.2f}", "Played": f"{c.play_probability:.2f}"}
               for c in result.candidates])
     st.caption(HUMAN_CAPTION)
+
+
+def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, depth: int) -> None:
+    """Game review: mark one side's moves of the game on the board as Objective best, Practical move, Blunder or Other."""
+    state = st.session_state
+    played, root = state["played"], state["root"].strip()
+    st.divider()
+    st.subheader("Review game")
+    provider, settings, ready = state.get("review_provider"), None, True
+    if provider is None:
+        settings, missing = _human_files()
+        if missing:
+            st.warning("Game review is not set up:\n\n" + "\n".join(f"- {p}" for p in missing))
+            ready = False
+        else:
+            provider = functools.partial(human_mode.run_review, engine=settings.engine, net=settings.net,
+                                         model=settings.model)
+    st.caption("Marks each move of one side of the game now on the board at your rating, one position at a time "
+               "(about as long as one Analyse per move). It runs in the background; nothing is stored or sent anywhere.")
+    side = st.radio("Review the moves of", ["White", "Black"], key="review_side", horizontal=True)
+    cache = state.setdefault("review_cache", {})
+    key = (root, tuple(played), side == "White", my_rating, opponent_rating, scale, count, depth,
+           None if settings is None else (str(settings.engine), str(settings.net), str(settings.model)))
+    _collect_review(cache)   # before the button is drawn, so a finished review frees it at once
+    running = state.get("review") is not None and state["review"].get("job") is not None
+    if not played:
+        st.caption("Play or open a game to review it.")
+    if st.button("Review game", key="review_start", disabled=not (ready and played) or running):
+        if key in cache:
+            state["review"] = {"key": key, "root": root, "line": list(played), "result": cache[key]}
+        else:
+            white = side == "White"
+            line = list(played)
+
+            def work(cancel, progress, line=line, white=white):
+                return provider(root, line, white, my_rating, opponent_rating, scale=scale, candidates=count,
+                                depth=depth, cancel=cancel, progress=progress)
+
+            state["review"] = {"key": key, "root": root, "line": line, "job": game_review.ReviewJob(work).start()}
+        state["review_ply"] = len(played)
+        running = state["review"].get("job") is not None
+    review = state.get("review")
+    if review is None:
+        return
+    if not _is_this_game(review):
+        st.caption("The review below is of another game; press Review game to review this one.")
+        return
+    job = review.get("job")
+    if job is not None:
+        st.button("Cancel review", key="review_cancel", on_click=job.cancel)
+        st.fragment(run_every=1)(_review_progress)(job)
+        return
+    message = review.get("message")
+    if message:
+        (st.error if message[0] == "error" else st.info)(message[1])
+    result = review.get("result")
+    if result is None:
+        return
+    st.markdown(result.summary())
+    st.caption(f"{result.scale_note} Expected score is 1 for a win, 0.5 for a draw and 0 for a loss; "
+               f"a Blunder gives up at least {game_review.pr.TAU:.2f} of it against the best move.")
+    st.table([{"Move": f"{m.number} {m.san}", "Mark": m.label, "Expected score given up": f"{m.loss:.2f}",
+               "Objective best": m.best_san, "Practical move": m.practical_san} for m in result.marks])
+    line = review["line"]
+    st.slider("Show the position after half-move", 0, len(line), len(line), key="review_ply", on_change=_goto_ply)
+
+
+def _collect_review(cache: dict) -> None:
+    """If the background review has finished, take what it produced: the result (kept per game and ratings), or why not."""
+    review = st.session_state.get("review")
+    job = None if review is None else review.get("job")
+    if job is None or job.running:
+        return
+    review["job"] = None
+    if job.result is not None:
+        review["result"] = cache[review["key"]] = job.result
+        while len(cache) > 16:
+            cache.pop(next(iter(cache)))
+    elif job.cancelled:
+        review["message"] = ("info", "Review cancelled. Nothing was kept.")
+    else:
+        review["message"] = ("error", job.error)
+
+
+def _review_progress(job) -> None:
+    """Redrawn every second while the review runs; when it ends, the whole page is redrawn to show the result."""
+    done, total = job.progress
+    if not job.running:
+        st.rerun(scope="app")
+    st.progress(done / total if total else 0.0)
+    st.caption(f"Reviewing: {done} of {total} positions done")
+
+
+def _is_this_game(review) -> bool:
+    """The review is of the game on the board: same start, and the board's moves are the start of the reviewed line."""
+    state = st.session_state
+    return review["root"] == state["root"].strip() and review["line"][:len(state["played"])] == state["played"]
+
+
+def _goto_ply() -> None:
+    """Show the reviewed game as it stood after the chosen half-move; the rest of the game stays in the review."""
+    review = st.session_state.get("review")
+    if review is None or not _is_this_game(review):
+        return
+    st.session_state["played"] = review["line"][:st.session_state["review_ply"]]
+    board, _ = _position()
+    _show_in_box(board)
 
 
 def _setup_controls() -> None:

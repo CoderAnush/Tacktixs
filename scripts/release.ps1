@@ -91,7 +91,7 @@ Copy-Item tools\board\tboard.py "$stage\board"
 foreach ($f in "calibration.json", "blunder-map.json") { Copy-Item "tools\humanmode\artifacts\$f" "$stage\humanmode\artifacts" }
 # The Analysis board: the page, its runner for Human Mode, the board component (plain JavaScript, nothing to build) and the
 # small pure modules. Tests are not shipped. It finds tacktixs.exe, net1.nnue and opponent-model.pt in the package folder.
-foreach ($f in "app.py", "board_component.py", "config.py", "engine_lines.py", "human_mode.py", "loader.py", "view.py",
+foreach ($f in "app.py", "board_component.py", "config.py", "engine_lines.py", "game_review.py", "human_mode.py", "loader.py", "view.py",
                "requirements.txt", "README.md") { Copy-Item "tools\frontend\$f" "$stage\frontend" }
 Copy-Item tools\frontend\board_frontend\index.html "$stage\frontend\board_frontend"
 $gpl = Get-ChildItem $stage -Recurse -Filter *.py | Select-String -Pattern '^\s*(import|from)\s+chess\b'

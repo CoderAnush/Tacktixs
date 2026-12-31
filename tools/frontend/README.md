@@ -48,12 +48,18 @@ Human Mode says what to set. Nothing is stored: the page keeps no files and has 
   your rating plays the move, beside Engine Mode's lines. Engine Mode updates after every move; Human Mode runs only
   when you press Analyse. An answer is kept per position, ratings and settings, so stepping back to a position shows
   it again at once. The first Analyse loads the model (about 20 s on this laptop's CPU); later ones are faster.
+- **Review game:** for the game on the board, pick White or Black and press **Review game**. Each of that side's moves
+  is marked at your rating as *Objective best*, *Practical move* (Human Mode's top candidate), both, a *Blunder* (gives
+  up at least 0.20 of expected score against the best move) or *Other*, with the expected score given up and the
+  engine's and Human Mode's choices, plus a short summary that says these are estimates. It takes about one Analyse
+  per move, so it runs in the background with a progress bar and a **Cancel review** button, and the rest of the page
+  stays usable. A slider steps the board through the reviewed game. The result is kept per game, ratings and settings
+  for this browser session only; nothing is stored or sent anywhere.
 - Sidebar: engine depth, number of lines (also the number of Human Mode candidates), your rating and the opponent's
   (default 1500, **Lichess scale**), a switch for Chess.com ratings (a community rule of thumb of +200, said on the
   page as not an official conversion) and Human Mode's search depth (default 6). There is no time-control box:
   neither the search nor the Opponent model uses a clock.
 
-Packaging for release is #61.
 
 ## Modules and tests
 
@@ -63,6 +69,7 @@ Packaging for release is #61.
 | `board_component.py`, `board_frontend/index.html` | the draggable board: a Streamlit component in plain JavaScript, no build step |
 | `engine_lines.py` | starts the engine, asks for N lines at a depth over UCI, returns them; stops the engine afterwards |
 | `config.py` | finds the engine and network |
+| `game_review.py` | marks each move of one side of a game; a background job with progress and cancel (no Streamlit) |
 | `human_mode.py` | one call to `tools/humanmode`'s ranking with the real engine and model; every failure is one sentence |
 | `loader.py` | reads a FEN or the main line of a PGN, and writes a PGN (no Streamlit) |
 | `view.py` | score and line text (no Streamlit) |
@@ -70,6 +77,8 @@ Packaging for release is #61.
 ```
 python tools/frontend/test_app.py            # the page, driven by Streamlit's app tester with a stand-in engine answer
 python tools/frontend/test_play.py           # Play moves: drops, take-back, reset, with a stand-in for the board component
+python tools/frontend/test_review_page.py    # Game review on the page: progress, cancel, results, cache, stepping, failures
+python tools/frontend/test_game_review.py    # the marking and the background job, with a stand-in assessor and the real models when present
 python tools/frontend/test_human_page.py     # Human Mode on the page: Analyse, cache, ratings, failures, with stand-ins
 python tools/frontend/test_human_mode.py     # the runner: a stand-in assessor, and the real models when present
 python tools/frontend/test_setup.py          # Set up position, Open, Copy and file upload, with stand-ins for both board modes
