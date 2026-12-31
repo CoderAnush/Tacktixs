@@ -13,6 +13,8 @@
       humanmode\            Human Mode run-time Python (UCI front-end uci_front.py) and its two fitted files
       board\, opponent\    the clean-room board and the opponent-model modules it uses
       humanmode.cmd         launcher for the front-end
+      frontend\            the Analysis board (a Streamlit page) with its draggable board component; no build step
+      analysis-board.cmd    launcher for the Analysis board (listens on this computer only)
       SHA256SUMS.txt        hashes of every file above
 
     The network (net1.nnue) and the Opponent model (model.pt) are large and not in git: pass them
@@ -71,7 +73,7 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches
 $name = "tacktixs-$version-windows-x86_64"
 $stage = Join-Path $OutDir $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-New-Item -ItemType Directory -Force "$stage\docs", "$stage\humanmode" | Out-Null
+New-Item -ItemType Directory -Force "$stage\docs", "$stage\humanmode", "$stage\frontend\board_frontend" | Out-Null
 
 $exe = Build (Join-Path $OutDir "target")
 Copy-Item $exe $stage
@@ -87,9 +89,15 @@ New-Item -ItemType Directory -Force "$stage\opponent", "$stage\board", "$stage\h
 Copy-Item tools\opponent\model.py, tools\opponent\encoding.py "$stage\opponent"
 Copy-Item tools\board\tboard.py "$stage\board"
 foreach ($f in "calibration.json", "blunder-map.json") { Copy-Item "tools\humanmode\artifacts\$f" "$stage\humanmode\artifacts" }
+# The Analysis board: the page, its runner for Human Mode, the board component (plain JavaScript, nothing to build) and the
+# small pure modules. Tests are not shipped. It finds tacktixs.exe, net1.nnue and opponent-model.pt in the package folder.
+foreach ($f in "app.py", "board_component.py", "config.py", "engine_lines.py", "human_mode.py", "loader.py", "view.py",
+               "requirements.txt", "README.md") { Copy-Item "tools\frontend\$f" "$stage\frontend" }
+Copy-Item tools\frontend\board_frontend\index.html "$stage\frontend\board_frontend"
 $gpl = Get-ChildItem $stage -Recurse -Filter *.py | Select-String -Pattern '^\s*(import|from)\s+chess\b'
 if ($gpl) { Write-Error ("the package would import python-chess (GPL-3.0): " + (($gpl | ForEach-Object { $_.Path }) -join ", ")); exit 1 }
 Set-Content "$stage\humanmode.cmd" "@echo off`r`npython `"%~dp0humanmode\uci_front.py`" %*" -Encoding ascii
+Set-Content "$stage\analysis-board.cmd" "@echo off`r`npython -m streamlit run `"%~dp0frontend\app.py`" --server.address localhost %*" -Encoding ascii
 if ($Net) { Copy-Item $Net "$stage\net1.nnue" }
 if ($Model) { Copy-Item $Model "$stage\opponent-model.pt" }
 
