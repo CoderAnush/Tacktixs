@@ -119,3 +119,42 @@ python test_practical.py && python test_calibration.py && python test_validation
 
 The model weights and the position arrays stay under `C:\data\tacktixs` (ADR 0005); only the small
 result files are in `artifacts/`. `python-chess` is used in this tooling only.
+
+# Simulated matches and the referee (ticket #22)
+
+The pre-registered acceptance test (`docs/preregistration-human-mode.md`) needs an independent
+referee and a harness that plays an arm against a baseline in pairs.
+
+| File | Role |
+|---|---|
+| `referee.py` | loads the referee model; refuses a checkpoint that is the opponent model's file or was not trained on the referee split |
+| `simulate.py` | `play_game`, `play_pair` (same start position and random draws for both arms), adjudication `Rules`, `summarize` (mean difference, 95% interval), `sample_start_positions` |
+| `run_match.py` | runs many pairs on worker processes, resumable, writes `results.jsonl`, `manifest.json` (commit, dirty flag, fingerprints, seeds) and `summary.json` |
+| `uci_client.Engine.best_move` | the engine's choice and score at a fixed depth, for the baseline and for adjudication |
+
+**Referee.** 96 channels × 6 blocks (9.9 M parameters), trained on the referee split only
+(8,665,519 positions from 161,799 games disjoint from the opponent model's), seed 7, 25,000 steps,
+2,698 s, peak 1.1 GB of GPU memory. Held-out top-1 on the test split: **47.43%** (the opponent
+model: 50.41%): weaker but independent. Numbers: `artifacts/referee/metrics.json`.
+
+**Simulated user.** A user of rating R takes the advice with probability `Rules.advice_taken` on each
+turn and otherwise plays a referee-style move at rating R. This was added after the first smoke run:
+an engine-strength player (advice taken always) scored 0.99 to 1.00 against the referee, so there was
+no room for advice to help. With `advice_taken = 0.5` the baseline scores 0.89.
+
+**Smoke run (not a result about Human Mode).** `run_match.py` with engine arms only, 4 workers, 3
+rating bands, positions from the referee split (`artifacts/smoke-*`):
+
+| Run | Pairs | Arm − baseline | 95% interval | What it shows |
+|---|---|---|---|---|
+| Null control: engine depth 6 against itself | 24 | **+0.0000** | 0 to 0 | the pairing is exact: every pair has identical games |
+| Positive control: engine depth 2 against depth 6 | 90 | **−0.172** | −0.269 to −0.075 | a weaker arm is detected; scores 0.722 against 0.894 |
+
+About 2.8 to 3.0 s per pair per worker for engine arms. The Human Mode arm will cost more per move;
+a pilot of at most 500 pairs measures it (see the pre-registration), and `recommend()` is ticket #23.
+
+```
+python run_match.py <out> --referee <model.pt> --opponent <model.pt> --positions <referee arrays> \
+    --engine <tacktixs.exe> --net <net.nnue> --arm engine:2 --baseline engine:6 --pairs-per-band 30
+python test_simulate.py && python test_referee.py
+```

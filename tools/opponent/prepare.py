@@ -14,7 +14,7 @@ behaviour). The clock before a move is taken from the mover's previous move.
 Usage
 -----
     python prepare.py <games_dir> <out_dir> [--splits train,val,test] [--workers 14]
-        [--eval-stride 4] [--max-files N]
+        [--eval-stride 4] [--max-files N] [--as-train referee]
 """
 from __future__ import annotations
 
@@ -111,6 +111,9 @@ def main() -> None:
     ap.add_argument("--eval-stride", type=int, default=4,
                     help="val/test/referee keep every Nth ply (their legal-move lists are large)")
     ap.add_argument("--max-files", type=int)
+    ap.add_argument("--as-train", default="",
+                    help="comma-separated splits to write like training data (every ply, no legal-move "
+                         "lists), e.g. referee, to train the referee model on its own split")
     args = ap.parse_args()
 
     jobs = []
@@ -121,7 +124,8 @@ def main() -> None:
             name = f"{f.parent.parent.name}_{f.stem}".replace("=", "")
             target = args.out_dir / split / f"{name}.npz"
             if not target.exists():  # a rerun continues where it stopped
-                jobs.append((str(f), str(target), split in EVAL_SPLITS, args.eval_stride))
+                evaluation = split in EVAL_SPLITS and split not in args.as_train.split(",")
+                jobs.append((str(f), str(target), evaluation, args.eval_stride))
     print(f"{len(jobs)} shards to convert", flush=True)
     started, games, positions = time.time(), 0, 0
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
