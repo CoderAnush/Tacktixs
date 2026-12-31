@@ -110,3 +110,9 @@ class Engine:
             self.process.wait(timeout=5)
         except Exception:
             self.process.kill()
+        finally:
+            for pipe in (self.process.stdin, self.process.stdout):
+                try:
+                    pipe.close()
+                except Exception:
+                    pass

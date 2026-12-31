@@ -13,13 +13,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ENGINE_VARIABLE = "TACKTIXS_ENGINE"
 NET_VARIABLE = "TACKTIXS_NET"
+MODEL_VARIABLE = "TACKTIXS_MODEL"
+MODEL_NAMES = ("opponent-model.pt", "model.pt")   # the release layout, then the name the training tools write
 
 
 @dataclass(frozen=True)
 class Config:
     engine: Path | None
     net: Path | None
-    problems: tuple[str, ...] = field(default=())
+    problems: tuple[str, ...] = field(default=())   # what Engine Mode needs; Human Mode's model is reported apart
+    model: Path | None = None                        # the Opponent model, needed by Human Mode only
+    model_problem: str = ""
 
 
 def _beside_the_package() -> list[Path]:
@@ -60,4 +64,18 @@ def load_config(env=None) -> Config:
         if net is None:
             problems.append(f"The network was not found. Set {NET_VARIABLE} to the path of net1.nnue, or put it next "
                             "to the package.")
-    return Config(engine, net, tuple(problems))
+
+    model, model_problem = None, ""
+    named = env.get(MODEL_VARIABLE, "").strip()
+    if named:
+        model = Path(named)
+        if not model.is_file():
+            model_problem = f"{MODEL_VARIABLE} points at {model}, which is not a file."
+            model = None
+    else:
+        model = next((p for p in (folder / name for folder in _beside_the_package() for name in MODEL_NAMES)
+                      if p.is_file()), None)
+        if model is None:
+            model_problem = (f"The Opponent model was not found. Set {MODEL_VARIABLE} to the path of the model file, "
+                             "or put opponent-model.pt next to the package.")
+    return Config(engine, net, tuple(problems), model, model_problem)
