@@ -18,7 +18,7 @@ Command line (the same behaviour):
 
     python recommend.py --fen "<FEN>" --my-rating 1500 --opponent-rating 1700 \\
         [--scale lichess|chesscom|NAME --scale-table table.json] [--time-control 300+3] \\
-        [--candidates 5] [--max-loss 0.10] [--json] \\
+        [--candidates 3] [--max-loss 0.10] [--json] \\
         --engine tacktixs.exe --net net.nnue --model opponent.pt
 """
 from __future__ import annotations
@@ -113,7 +113,7 @@ def parse_time_control(text) -> dict | None:
 
 
 def recommend(position, my_rating, opponent_rating, time_control=None, *, assessor, scale: str = "lichess",
-              scale_table: list | None = None, candidates: int = 5, max_loss: float = 0.10) -> Recommendations:
+              scale_table: list | None = None, candidates: int = 3, max_loss: float = 0.10) -> Recommendations:
     board = parse_position(position)
     mine = ratings.to_lichess(my_rating, scale, scale_table)
     theirs = ratings.to_lichess(opponent_rating, scale, scale_table)
@@ -184,7 +184,7 @@ def main(argv=None, assessor=None) -> int:
     ap.add_argument("--scale", default="lichess")
     ap.add_argument("--scale-table", type=Path, help='JSON: [[their rating, Lichess rating], ...]')
     ap.add_argument("--time-control")
-    ap.add_argument("--candidates", type=int, default=5)
+    ap.add_argument("--candidates", type=int, default=3)
     ap.add_argument("--max-loss", type=float, default=0.10)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--engine", type=Path)

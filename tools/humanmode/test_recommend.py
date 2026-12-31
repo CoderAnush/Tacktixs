@@ -49,6 +49,13 @@ class RankingTests(unittest.TestCase):
                          rec.recommend(root.fen(), 1500, 1700, assessor=a, candidates=1).candidates[0].move)
 
 
+class DefaultCostTests(unittest.TestCase):
+    def test_by_default_at_most_three_candidates_are_assessed(self) -> None:
+        root, a, _ = make_assessor()
+        out = rec.recommend(root.fen(), 1500, 1700, assessor=a, max_loss=1.0)  # every move qualifies
+        self.assertEqual(len(out.candidates), 3)
+
+
 class InvalidInputTests(unittest.TestCase):
     def setUp(self) -> None:
         self.a = make_assessor()[1]

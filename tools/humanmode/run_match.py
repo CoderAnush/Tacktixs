@@ -35,6 +35,7 @@ import uci_client
 
 _STATE: dict = {}
 ARTIFACTS = Path(__file__).resolve().parent / "artifacts"
+RULE_ENDINGS = {"checkmate", "draw"}
 
 
 def recommend_policy(assessor, get_rating, **options):
@@ -100,6 +101,11 @@ def git_commit() -> str:
         return "unknown"
 
 
+def limit_per_band(tasks: list[dict], limit: int | None) -> list[dict]:
+    """Keep each band's first `limit` pairs; they keep their indices, so their seeds are unchanged."""
+    return tasks if limit is None else [t for t in tasks if t["k"] < limit]
+
+
 def tree_is_dirty() -> bool:
     """True if tracked files differ from the commit recorded in the manifest."""
     try:
@@ -115,6 +121,9 @@ def summarise(rows: list[dict]) -> dict:
     out["by_band"] = {str(b): sim.summarize([r["difference"] for r in rows if r["band"] == b])
                       for b in sorted({r["band"] for r in rows})
                       if sum(r["band"] == b for r in rows) >= 2}
+    by_rule = [r["difference"] for r in rows if r["arm_end"] in RULE_ENDINGS and r["baseline_end"] in RULE_ENDINGS]
+    if len(by_rule) >= 2:
+        out["rule_endings_only"] = sim.summarize(by_rule)  # pairs where both games ended by mate or a draw rule
     out["arm_mean_score"] = float(np.mean([r["arm"] for r in rows]))
     out["baseline_mean_score"] = float(np.mean([r["baseline"] for r in rows]))
     ends: dict[str, int] = {}
@@ -143,6 +152,7 @@ def main() -> None:
     ap.add_argument("--adjudicate-depth", type=int, default=6)
     ap.add_argument("--max-plies", type=int, default=160)
     ap.add_argument("--advice-taken", type=float, default=0.5)
+    ap.add_argument("--limit-per-band", type=int, help="play only each band's first N pairs (same seeds)")
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     rules = sim.Rules(max_plies=args.max_plies, advice_taken=args.advice_taken)
@@ -164,11 +174,12 @@ def main() -> None:
     for band in args.bands:
         found = sim.sample_start_positions(args.positions, band, args.pairs_per_band, args.seed + band,
                                            lambda board: selector.best_move(board.fen())[1])
-        for position in found:
-            tasks.append({"index": index, "band": band, "fen": position.fen, "rating": position.rating,
+        for k, position in enumerate(found):
+            tasks.append({"index": index, "k": k, "band": band, "fen": position.fen, "rating": position.rating,
                           "source": position.source, "seed": args.seed * 1_000_003 + index})
             index += 1
     selector.close()
+    tasks = limit_per_band(tasks, args.limit_per_band)
 
     manifest = {
         "started": time.strftime("%Y-%m-%d %H:%M:%S"), "git_commit": git_commit(),

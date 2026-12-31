@@ -165,7 +165,7 @@ python test_simulate.py && python test_referee.py
 
 ```python
 recommend(position, my_rating, opponent_rating, time_control=None, *, assessor,
-          scale="lichess", scale_table=None, candidates=5, max_loss=0.10) -> Recommendations
+          scale="lichess", scale_table=None, candidates=3, max_loss=0.10) -> Recommendations
 ```
 
 - **Candidates** are the engine's `candidates` best moves among those that lose at most `max_loss`
@@ -173,7 +173,7 @@ recommend(position, my_rating, opponent_rating, time_control=None, *, assessor,
   of model noise. Both numbers are set from principle, not tuned on simulated matches (see the
   pre-registration).
 - **Ranking** is by *practical score*: after the move, the Opponent model's likely replies (enough
-  to cover 90% of its probability, at most three, ratings swapped); after each, the player's own
+  to cover 90% of its probability, at most two, ratings swapped); after each, the player's own
   next move as the model says a player of that rating would pick it, valued by the engine.
   Games ended by the move or the reply are worth 1, 0.5 or 0.
 - **Each candidate** carries `engine_cp` and `engine_expected_score` (the engine's view),
@@ -194,11 +194,11 @@ recommend(position, my_rating, opponent_rating, time_control=None, *, assessor,
   engine search nor the Opponent model takes a clock, and the output says so in a warning.
 - For analysis and study only; not for assistance in live rated games.
 
-Command line, same behaviour (about 15 s for four candidates on this machine):
+Command line, same behaviour (about 15 s for four candidates with the earlier defaults of 5 candidates and 3 replies):
 
 ```
 python recommend.py --fen "<FEN>" --my-rating 1300 --opponent-rating 1200 --scale chesscom \
-    --engine <tacktixs.exe> --net <net.nnue> --model <opponent model.pt> [--json] [--candidates 5]
+    --engine <tacktixs.exe> --net <net.nnue> --model <opponent model.pt> [--json] [--candidates 3]
 ```
 
 A real run (Italian Game, Black to move, Chess.com 1300 against Chess.com 1200, so Lichess 1500
@@ -216,10 +216,12 @@ The differences between the top candidates are small, as they are in a quiet pos
 practical score is mostly separating `Kh8` (a poor move that a player rarely finds) from the rest.
 
 **Human Mode arm in the harness.** `run_match.py --arm recommend` plays the top recommendation. A
-15-pair pilot with the pilot seed (arm against the engine's top move, 4 workers): 246 s, **about 56 s
-per pair per worker**, so the 24,000 pairs of the pre-registration need about 94 hours on 4 workers
-(about 40 on 10). The pilot's score (+0.067, 95% interval −0.165 to +0.298, 15 pairs) says nothing
-and is not used for anything.
+15-pair pilot with the pilot seed (arm against the engine's top move, 4 workers) took 246 s with
+5 candidates and 3 replies: **about 56 s per pair per worker**, too slow for 24,000 pairs. With
+3 candidates and 2 replies (the defaults now, fixed before any acceptance run: see the
+pre-registration) the same pilot took 137 s, **27.3 s per pair per worker**: about 30 hours for
+24,000 pairs on 6 workers. The pilots' scores (+0.067 and +0.100 over 15 pairs, intervals about
+±0.2) say nothing and are not used for anything. Summaries: `artifacts/pilot-recommend`.
 
 Tests: `test_ratings.py` (8), `test_recommend.py` (14, at the `recommend()` seam with fixed positions,
 a recorded opponent distribution and a scripted engine), `test_assessor.py` (15), `test_run_match.py` (2).
