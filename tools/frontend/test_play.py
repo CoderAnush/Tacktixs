@@ -37,6 +37,14 @@ class StandInBoard:
         return self.event  # like the real component, it keeps reporting the last drop until there is another
 
 
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 class Engine:
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -228,8 +236,11 @@ class TakeBackAndResetTests(unittest.TestCase):
 class ConsistencyTests(unittest.TestCase):
     def test_typing_a_position_after_moves_starts_again_from_it(self) -> None:
         at, board, _ = start()
+        clock = Clock()
+        at.session_state["clock"] = clock
         board.drop("e2e4")
         at.run()
+        clock.now = 10.0                      # typing takes a moment; an instant "echo" of the old text is a different thing
         at.text_input[0].set_value(START).run()
         self.assertEqual(at.session_state["played"], [])
         self.assertEqual(board.shown[-1]["fen"], START)

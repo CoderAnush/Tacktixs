@@ -40,6 +40,10 @@ Human Mode says what to set. Nothing is stored: the page keeps no files and has 
   opened; comments, variations, `$` marks and `!?` marks are skipped (the page says when variations were skipped), a
   `[FEN]` tag starts the game from that position, and only the first game of a file is opened. An illegal move is
   named by its number. **Links to Lichess, Chess.com or any other site are refused, not fetched.**
+- **Step through a game:** an opened game (or one you have reviewed) has a slider, "Step through the game", from the
+  start to its last move. Moving it shows the position after that half-move and keeps the rest of the game, so you can
+  go forward again. Playing the game's own next move keeps the game; playing a different move, Reset or opening
+  another position ends it (the page says so). The review always covers the whole game, wherever the slider is.
 - **Copy:** a FEN box and a PGN box (each has a copy icon); the PGN loads back to the same position and moves.
 - Type or paste a FEN: the position is drawn and the engine's lines are shown with a score (from White's side:
   `+0.31`, `-1.20`, `#3` for a mate in 3 for White) and the line in standard notation.
@@ -55,7 +59,7 @@ Human Mode says what to set. Nothing is stored: the page keeps no files and has 
   up at least 0.20 of expected score against the best move) or *Other*, with the expected score given up and the
   engine's and Human Mode's choices, plus a short summary that says these are estimates. It takes about one Analyse
   per move, so it runs in the background with a progress bar and a **Cancel review** button, and the rest of the page
-  stays usable. A slider steps the board through the reviewed game once the review is done. The result is kept per
+  stays usable. The result is kept per
   game, ratings and settings for this browser session only; nothing is stored or sent anywhere. Things to know: the
   rating decides which move is the *Practical move*, but the Blunder line (0.20) is the same at every rating, as in the
   glossary; "Objective best" is judged at the *Human Mode search depth* slider, not the Engine Mode depth; and at least
@@ -82,7 +86,8 @@ Human Mode says what to set. Nothing is stored: the page keeps no files and has 
 ```
 python tools/frontend/test_app.py            # the page, driven by Streamlit's app tester with a stand-in engine answer
 python tools/frontend/test_play.py           # Play moves: drops, take-back, reset, with a stand-in for the board component
-python tools/frontend/test_review_page.py    # Game review on the page: progress, cancel, results, cache, stepping, failures
+python tools/frontend/test_review_page.py    # Game review on the page: progress, cancel, results, cache, failures
+python tools/frontend/test_step.py           # stepping through an opened game, including dragging the slider fast
 python tools/frontend/test_game_review.py    # the marking and the background job, with a stand-in assessor and the real models when present
 python tools/frontend/test_human_page.py     # Human Mode on the page: Analyse, cache, ratings, failures, with stand-ins
 python tools/frontend/test_human_mode.py     # the runner: a stand-in assessor, and the real models when present

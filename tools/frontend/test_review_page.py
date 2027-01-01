@@ -251,18 +251,18 @@ class CacheTests(unittest.TestCase):
 
 
 class SteppingTests(unittest.TestCase):
-    def test_a_slider_steps_through_the_reviewed_game(self) -> None:
+    def test_the_step_slider_still_works_after_a_review(self) -> None:
         page = Page()
         page.start()
         page.finish()
-        slider = page.at.slider(key="review_ply")
+        slider = page.at.slider(key="step_ply")
         self.assertEqual((slider.min, slider.max, slider.value), (0, 6, 6))
         slider.set_value(2).run()
         self.assertEqual(page.at.session_state["played"], ["e2e4", "e7e5"])
         self.assertEqual(page.at.text_input(key="fen").value, "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2")
-        page.at.slider(key="review_ply").set_value(6).run()
+        page.at.slider(key="step_ply").set_value(6).run()
         self.assertEqual(len(page.at.session_state["played"]), 6)
-        page.at.slider(key="review_ply").set_value(0).run()
+        page.at.slider(key="step_ply").set_value(0).run()
         self.assertEqual(page.at.session_state["played"], [])
         self.assertEqual(page.at.text_input(key="fen").value, START)
 
