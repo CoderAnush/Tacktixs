@@ -9,7 +9,7 @@ import random
 import unittest
 
 import tboard as tb
-from test_tboard import PerftTests, START_FEN
+from test_tboard import PERFT_CASES
 
 try:
     import chess
@@ -126,7 +126,7 @@ class DifferentialEndingTests(unittest.TestCase):
     def test_playouts_including_shuffles_that_repeat_positions(self) -> None:
         rng = random.Random(5)
         repeated = 0
-        for _, fen, _ in PerftTests.CASES:
+        for _, fen, _ in PERFT_CASES:
             for game in range(12):
                 mine, theirs, history = tb.Board(fen), chess.Board(fen), []
                 shuffle = game % 2 == 0

@@ -4,6 +4,7 @@ Run:  python test_engine_lines.py
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import textwrap
@@ -21,7 +22,8 @@ REAL_NET = Path(r"C:\data\tacktixs\nets\big512\net1.nnue")
 
 
 def fake_engine(folder: Path, body: str) -> Path:
-    """A UCI engine as a Python script, started through a .cmd wrapper so it is a real child process."""
+    """A UCI engine as a Python script, started through a wrapper (.cmd on Windows, a shell script elsewhere) so it is a
+    real child process."""
     script = folder / "fake_engine.py"
     script.write_text(textwrap.dedent('''
         import sys
@@ -37,8 +39,13 @@ def fake_engine(folder: Path, body: str) -> Path:
                 break
             elif word == ["go"]:
     ''') + textwrap.indent(textwrap.dedent(body), " " * 16) + "\n", encoding="utf-8")
-    wrapper = folder / "fake_engine.cmd"
-    wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{script}"\r\n', encoding="ascii")
+    if os.name == "nt":
+        wrapper = folder / "fake_engine.cmd"
+        wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{script}"\r\n', encoding="ascii")
+    else:
+        wrapper = folder / "fake_engine.sh"
+        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}"\n', encoding="ascii")
+        wrapper.chmod(0o755)
     return wrapper
 
 

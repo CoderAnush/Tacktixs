@@ -32,7 +32,8 @@ param(
     [switch]$Verify,
     [string]$OutDir = "C:\data\tacktixs\release",
     [string]$Net,
-    [string]$Model
+    [string]$Model,
+    [string]$Python = "python"   # must have streamlit: it loads the staged Analysis board once before the package is zipped
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..").Path
@@ -97,6 +98,31 @@ foreach ($f in $pageModules + @("requirements.txt", "README.md")) { Copy-Item "t
 Copy-Item tools\frontend\board_frontend\index.html "$stage\frontend\board_frontend"
 $gpl = Get-ChildItem $stage -Recurse -Filter *.py | Select-String -Pattern '^\s*(import|from)\s+chess\b'
 if ($gpl) { Write-Error ("the package would import python-chess (GPL-3.0): " + (($gpl | ForEach-Object { $_.Path }) -join ", ")); exit 1 }
+# Load the staged page as a user would get it: python-chess unimportable, every module present, no exception, a game opens and steps.
+$loadCheck = Join-Path $env:TEMP "tacktixs-package-load-check.py"
+@'
+import sys
+class Block:
+    def find_spec(self, name, path=None, target=None):
+        if name == "chess" or name.startswith("chess."):
+            raise ImportError("python-chess is blocked: the package must not need it")
+sys.meta_path.insert(0, Block())
+from streamlit.testing.v1 import AppTest
+at = AppTest.from_file(sys.argv[1], default_timeout=60).run()
+assert not at.exception, at.exception
+assert "study and analysis only" in at.info[0].value
+at.text_area(key="paste_text").set_value("1. e4 e5 2. Nf3")
+next(b for b in at.button if b.label == "Open").click().run()
+assert not at.exception, at.exception
+at.slider(key="step_ply").set_value(1).run()
+assert not at.exception, at.exception
+assert at.text_input(key="fen").value.split()[1] == "b", at.text_input(key="fen").value   # after 1. e4 it is Black's move
+print("package page loads, opens a game and steps")
+'@ | Set-Content $loadCheck -Encoding utf8
+& $Python $loadCheck "$stage\frontend\app.py"
+if ($LASTEXITCODE -ne 0) { Write-Error "the staged Analysis board does not load (see above)"; exit 1 }
+Remove-Item $loadCheck
+
 Set-Content "$stage\humanmode.cmd" "@echo off`r`npython `"%~dp0humanmode\uci_front.py`" %*" -Encoding ascii
 Set-Content "$stage\analysis-board.cmd" "@echo off`r`npython -m streamlit run `"%~dp0frontend\app.py`" --server.address localhost --browser.gatherUsageStats false %*" -Encoding ascii
 if ($Net) { Copy-Item $Net "$stage\net1.nnue" }

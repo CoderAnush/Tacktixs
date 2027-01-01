@@ -10,7 +10,7 @@ import random
 import unittest
 
 import tboard as tb
-from test_tboard import GAMES, PerftTests
+from test_tboard import GAMES, PERFT_CASES
 
 try:
     import chess
@@ -64,7 +64,7 @@ class WrittenNotationTests(unittest.TestCase):
 
 class ReadNotationTests(unittest.TestCase):
     def test_reads_what_it_writes(self) -> None:
-        for _, fen, _ in PerftTests.CASES:
+        for _, fen, _ in PERFT_CASES:
             board = tb.Board(fen)
             for move in board.legal_moves():
                 self.assertEqual(board.parse_san(board.san(move)), move, (fen, move.uci()))
@@ -102,7 +102,7 @@ class DifferentialNotationTests(unittest.TestCase):
 
     def test_random_playouts_match_python_chess(self) -> None:
         rng = random.Random(7)
-        for _, fen, _ in PerftTests.CASES:
+        for _, fen, _ in PERFT_CASES:
             for _ in range(8):
                 mine, theirs = tb.Board(fen), chess.Board(fen)
                 for _ply in range(100):
