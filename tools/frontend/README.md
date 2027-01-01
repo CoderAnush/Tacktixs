@@ -12,11 +12,13 @@ pip install -r tools/frontend/requirements.txt          # into the project's Pyt
 set TACKTIXS_ENGINE=C:\path\to\tacktixs.exe
 set TACKTIXS_NET=C:\path\to\net1.nnue
 set TACKTIXS_MODEL=C:\path\to\model.pt            # the Opponent model, for Human Mode only
-python -m streamlit run tools/frontend/app.py --server.address localhost
+python -m streamlit run tools/frontend/app.py --server.address localhost --browser.gatherUsageStats false
 ```
 
 By default Streamlit listens on every network interface; the page has no login and runs your engine, so keep
 `--server.address localhost` (the release launcher `analysis-board.cmd` does) unless you mean to share it.
+`--browser.gatherUsageStats false` switches off Streamlit's own anonymous usage statistics, which are on by default; the
+launcher passes it too, so "nothing is sent anywhere" holds for the page and the framework.
 
 The engine and the network are found, in this order, from: the environment variables above; next to the package
 (`tacktixs.exe`, `net1.nnue`, `opponent-model.pt`); and, for the engine, the `PATH`. If the engine or network is
@@ -53,8 +55,11 @@ Human Mode says what to set. Nothing is stored: the page keeps no files and has 
   up at least 0.20 of expected score against the best move) or *Other*, with the expected score given up and the
   engine's and Human Mode's choices, plus a short summary that says these are estimates. It takes about one Analyse
   per move, so it runs in the background with a progress bar and a **Cancel review** button, and the rest of the page
-  stays usable. A slider steps the board through the reviewed game. The result is kept per game, ratings and settings
-  for this browser session only; nothing is stored or sent anywhere.
+  stays usable. A slider steps the board through the reviewed game once the review is done. The result is kept per
+  game, ratings and settings for this browser session only; nothing is stored or sent anywhere. Things to know: the
+  rating decides which move is the *Practical move*, but the Blunder line (0.20) is the same at every rating, as in the
+  glossary; "Objective best" is judged at the *Human Mode search depth* slider, not the Engine Mode depth; and at least
+  3 candidate moves are compared however few lines the slider shows.
 - Sidebar: engine depth, number of lines (also the number of Human Mode candidates), your rating and the opponent's
   (default 1500, **Lichess scale**), a switch for Chess.com ratings (a community rule of thumb of +200, said on the
   page as not an official conversion) and Human Mode's search depth (default 6). There is no time-control box:

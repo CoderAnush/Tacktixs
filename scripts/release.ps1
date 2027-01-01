@@ -97,7 +97,7 @@ Copy-Item tools\frontend\board_frontend\index.html "$stage\frontend\board_fronte
 $gpl = Get-ChildItem $stage -Recurse -Filter *.py | Select-String -Pattern '^\s*(import|from)\s+chess\b'
 if ($gpl) { Write-Error ("the package would import python-chess (GPL-3.0): " + (($gpl | ForEach-Object { $_.Path }) -join ", ")); exit 1 }
 Set-Content "$stage\humanmode.cmd" "@echo off`r`npython `"%~dp0humanmode\uci_front.py`" %*" -Encoding ascii
-Set-Content "$stage\analysis-board.cmd" "@echo off`r`npython -m streamlit run `"%~dp0frontend\app.py`" --server.address localhost %*" -Encoding ascii
+Set-Content "$stage\analysis-board.cmd" "@echo off`r`npython -m streamlit run `"%~dp0frontend\app.py`" --server.address localhost --browser.gatherUsageStats false %*" -Encoding ascii
 if ($Net) { Copy-Item $Net "$stage\net1.nnue" }
 if ($Model) { Copy-Item $Model "$stage\opponent-model.pt" }
 

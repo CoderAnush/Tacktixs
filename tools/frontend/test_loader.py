@@ -123,6 +123,16 @@ class NoSiteLinksTests(unittest.TestCase):
             with self.assertRaisesRegex(loader.LoadError, "Links to game sites are not opened", msg=text):
                 loader.read_text(text)
 
+    def test_a_pgn_export_from_a_game_site_opens_though_its_tags_name_the_site(self) -> None:
+        # Lichess and Chess.com exports carry the game's own address in [Site]/[Link]; that is a label, not a link to open.
+        for tags in ('[Site "https://lichess.org/abcd1234"]', '[Site "Chess.com"]\n[Link "https://www.chess.com/game/live/123"]'):
+            loaded = loader.read_text(f'[Event "Rated Blitz game"]\n{tags}\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *\n')
+            self.assertEqual(loaded.moves, ("e2e4", "e7e5", "g1f3", "b8c6"), tags)
+
+    def test_a_link_hidden_among_the_tags_of_a_position_only_text_is_still_refused(self) -> None:
+        with self.assertRaisesRegex(loader.LoadError, "Links to game sites are not opened"):
+            loader.read_text("[Site \"x\"]\nhttps://lichess.org/abcd1234\n")
+
     def test_the_reader_makes_no_network_calls(self) -> None:
         source = (HERE / "loader.py").read_text(encoding="utf-8")
         for word in ("urllib", "requests", "socket", "http.client", "urlopen"):

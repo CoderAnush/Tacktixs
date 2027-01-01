@@ -27,6 +27,7 @@ import loader  # noqa: E402
 import tboard as tb  # noqa: E402
 import view  # noqa: E402
 
+REVIEW_MIN_CANDIDATES = 3   # Game review always compares at least this many candidates, whatever "Lines to show" says
 STUDY_NOTE = ("For study and analysis only. Tacktixs must not be used for help during a live rated game, "
               "on any site, by anyone.")
 
@@ -331,6 +332,7 @@ def _show_human(board, my_rating: int, opponent_rating: int, scale: str, count: 
 
 
 def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, depth: int) -> None:
+    count = max(count, REVIEW_MIN_CANDIDATES)   # with one candidate the Practical move would always be the best move
     """Game review: mark one side's moves of the game on the board as Objective best, Practical move, Blunder or Other."""
     state = st.session_state
     played, root = state["played"], state["root"].strip()
@@ -346,7 +348,7 @@ def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, 
             provider = functools.partial(human_mode.run_review, engine=settings.engine, net=settings.net,
                                          model=settings.model)
     st.caption("Marks each move of one side of the game now on the board at your rating, one position at a time "
-               "(about as long as one Analyse per move). It runs in the background; nothing is stored or sent anywhere.")
+               "(about as long as one Analyse per move, comparing at least 3 candidate moves each). It runs in the background; nothing is stored or sent anywhere.")
     side = st.radio("Review the moves of", ["White", "Black"], key="review_side", horizontal=True)
     cache = state.setdefault("review_cache", {})
     key = (root, tuple(played), side == "White", my_rating, opponent_rating, scale, count, depth,
@@ -372,13 +374,15 @@ def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, 
     review = state.get("review")
     if review is None:
         return
-    if not _is_this_game(review):
-        st.caption("The review below is of another game; press Review game to review this one.")
-        return
     job = review.get("job")
-    if job is not None:
+    if job is not None:   # running: always shown and cancellable, even if the board has since moved to another game
+        if not _is_this_game(review):
+            st.caption("A review of another game is still running.")
         st.button("Cancel review", key="review_cancel", on_click=job.cancel)
         st.fragment(run_every=1)(_review_progress)(job)
+        return
+    if not _is_this_game(review):
+        st.caption("The review below is of another game; press Review game to review this one.")
         return
     message = review.get("message")
     if message:
@@ -388,9 +392,9 @@ def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, 
         return
     st.markdown(result.summary())
     st.caption(f"{result.scale_note} Expected score is 1 for a win, 0.5 for a draw and 0 for a loss; "
-               f"a Blunder gives up at least {game_review.pr.TAU:.2f} of it against the best move.")
+               f"a Blunder gives up at least {game_review.BLUNDER_LOSS:.2f} of it against the best move.")
     st.table([{"Move": f"{m.number} {m.san}", "Mark": m.label, "Expected score given up": f"{m.loss:.2f}",
-               "Objective best": m.best_san, "Practical move": m.practical_san} for m in result.marks])
+               "Objective best move": m.best_san, "Practical move": m.practical_san} for m in result.marks])
     line = review["line"]
     st.slider("Show the position after half-move", 0, len(line), len(line), key="review_ply", on_change=_goto_ply)
 

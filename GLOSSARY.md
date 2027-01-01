@@ -48,6 +48,10 @@ _Avoid_: Game screen, play screen (it does not play against the user), live assi
 Putting pieces on the **Analysis board** freely, or loading a position from text or a file, to study a position that did not arise from the moves played so far.
 _Avoid_: Edit mode, import (importing from a live game site is not offered)
 
+**Game review**:
+Marking each move one side played in a finished game, at a given rating, as the **Objective best move**, the **Practical move**, both, a **Blunder** (it gives up at least a fifth of a point of expected score against the best move, whatever the rating), or neither ("Other"). The rating decides which move is the **Practical move**; it does not move the Blunder line. The marks are estimates from the engine and the **Opponent model**, not verdicts.
+_Avoid_: Accuracy score, brilliancy, "best move" on its own
+
 **Play moves**:
 Moving pieces on the **Analysis board** by legal moves only, from the current position, with take-back and reset.
 _Avoid_: Play mode (the user is not playing a game against Tacktixs)

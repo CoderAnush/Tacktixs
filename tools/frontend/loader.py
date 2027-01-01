@@ -87,13 +87,18 @@ def _first_game(text: str) -> tuple[dict[str, str], str, bool]:
     return tags, "\n".join(move_lines), more
 
 
+def _without_tag_lines(text: str) -> str:
+    """The text minus its PGN tag pairs: an export names its own site in [Site] or [Link], which is a label, not a link to open."""
+    return "\n".join(line for line in text.splitlines() if not TAG.match(line))
+
+
 def read_text(text: str) -> Loaded:
     if not isinstance(text, str) or not text.strip():
         raise LoadError("There is nothing to open: the text is empty.")
     if len(text) > MAX_CHARS:
         raise LoadError("That text is too long to open here.")
     text = text.lstrip("\ufeff")
-    if LINK.search(text):
+    if LINK.search(_without_tag_lines(text)):
         raise LoadError("Links to game sites are not opened. Paste the FEN or the PGN text itself.")
     if looks_like_fen(text):
         fen = " ".join(text.split()[:6])
@@ -111,12 +116,11 @@ def _read_pgn(text: str) -> Loaded:
     if variant and variant not in ("standard", "chess", "from position"):
         raise LoadError(f"Only standard chess can be opened, and this game is {tags['Variant']!r}.")
     root = tb.STARTING_FEN
-    if tags.get("SetUp") == "1" or "FEN" in tags:
-        if "FEN" in tags:
-            problems = tb.fen_problems(tags["FEN"])
-            if problems:
-                raise LoadError("The game's starting position cannot exist: " + " ".join(problems))
-            root = tb.Board(tags["FEN"]).fen()
+    if "FEN" in tags:
+        problems = tb.fen_problems(tags["FEN"])
+        if problems:
+            raise LoadError("The game's starting position cannot exist: " + " ".join(problems))
+        root = tb.Board(tags["FEN"]).fen()
     body, had_variations = _clean(body)
     if had_variations:
         notes.append("Variations were skipped; only the main line is opened.")

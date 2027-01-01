@@ -42,7 +42,7 @@ Scope of this module: moves, notation, validity and game end. Human Mode runs on
 `python test_tboard.py`, `test_notation.py`, `test_validity.py` and `test_game_end.py` (about a minute in all).
 They check, through the public interface only:
 
-- the published perft counts for the six reference positions (depths 1 to 3 or 4);
+- the published perft counts for the six reference positions (every depth the Rust engine checks, up to 4.9 million positions);
 - agreement with **python-chess** (tests only) on legal moves, FEN and check at every ply of random playouts,
   150 real Lichess games and the fastchess opening book; and the per-move perft counts of the Rust engine;
 - notation: 300 real Lichess games (10,000+ moves) are written back exactly as Lichess wrote them, and random
