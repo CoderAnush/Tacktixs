@@ -122,7 +122,7 @@ class StartAndResultTests(unittest.TestCase):
         self.assertEqual(list(table["Move"]), ["1. e4", "2. Nf3", "3. Bb5"])
         self.assertEqual(list(table["Mark"]), [gr.OBJECTIVE_BEST, gr.BEST_AND_PRACTICAL, gr.BLUNDER])
         self.assertEqual(list(table["Expected score given up"]), ["0.00", "0.00", "0.31"])
-        self.assertEqual(list(table["Objective best"]), ["e4", "Nf3", "Bc4"])
+        self.assertEqual(list(table["Objective best move"]), ["e4", "Nf3", "Bc4"])
         self.assertEqual(list(table["Practical move"]), ["d4", "Nf3", "Bc4"])
         text = " ".join(c.value for c in page.at.caption) + " ".join(m.value for m in page.at.markdown)
         self.assertIn("Lichess", text)
@@ -185,6 +185,36 @@ class ProgressAndCancelTests(unittest.TestCase):
         self.assertTrue(any("cancelled" in i.value.lower() for i in [*page.at.info, *page.at.warning, *page.at.caption]))
         self.assertIsNone(page.mark_table)
         self.assertEqual(page.at.session_state["review_cache"], {})
+
+
+    def test_a_running_review_can_still_be_cancelled_after_another_game_is_opened(self) -> None:
+        page = Page()
+        page.provider.gate = threading.Event()
+        page.start()
+        page.provider.started.wait(5)
+        page.open("1. d4 d5 2. c4 e6")
+        self.assertTrue(any(b.label == "Cancel review" for b in page.at.button))
+        self.assertTrue(any("another game" in c.value for c in page.at.caption))
+        next(b for b in page.at.button if b.label == "Cancel review").click().run()
+        page.finish()
+        self.assertFalse(next(b for b in page.at.button if b.label == "Review game").disabled)
+
+
+class CandidatesTests(unittest.TestCase):
+    def test_one_line_on_the_slider_still_reviews_with_several_candidates(self) -> None:
+        # With a single candidate the Practical move would always be the Objective best move.
+        page = Page()
+        page.at.slider(key="count").set_value(1).run()
+        page.start()
+        page.finish()
+        self.assertGreaterEqual(page.provider.calls[0][6], 3)
+
+    def test_more_lines_on_the_slider_are_passed_on(self) -> None:
+        page = Page()
+        page.at.slider(key="count").set_value(5).run()
+        page.start()
+        page.finish()
+        self.assertEqual(page.provider.calls[0][6], 5)
 
 
 class CacheTests(unittest.TestCase):

@@ -32,8 +32,9 @@ import practical as pr  # noqa: E402
 import ratings  # noqa: E402
 import tboard as tb  # noqa: E402
 
+BLUNDER_LOSS = pr.TAU   # expected score given up against the best move, from the glossary: a fifth of a point
 BEST_AND_PRACTICAL = "Objective best and Practical move"
-OBJECTIVE_BEST = "Objective best"
+OBJECTIVE_BEST = "Objective best move"
 PRACTICAL = "Practical move"
 BLUNDER = "Blunder"
 OTHER = "Other"
@@ -83,7 +84,7 @@ def _label(is_best: bool, is_practical: bool, loss: float) -> str:
         return OBJECTIVE_BEST
     if is_practical:
         return PRACTICAL
-    return BLUNDER if loss >= pr.TAU - 1e-12 else OTHER
+    return BLUNDER if loss >= BLUNDER_LOSS - 1e-12 else OTHER
 
 
 def review_game(root: str, moves, white: bool, my_rating, opponent_rating, *, assessor, scale: str = "lichess",

@@ -64,7 +64,7 @@ A local web page (Streamlit) to study positions: drag pieces to play moves, set 
 
 ```
 pip install -r tools/frontend/requirements.txt
-python -m streamlit run tools/frontend/app.py --server.address localhost
+python -m streamlit run tools/frontend/app.py --server.address localhost --browser.gatherUsageStats false
 ```
 
 Setup, settings and limits: `tools/frontend/README.md`. The release package starts it with `analysis-board.cmd`.

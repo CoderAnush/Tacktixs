@@ -21,9 +21,10 @@ Measured 2026-12-31 for ticket #62, to judge the public deploy (#64) on a number
 | Analyse 1 (cold) | 72 | 670 | 691 |
 | Idle after Analyse 1 | 12 | 670 | 670 |
 | Analyse 2 (warm) | 33 | 641 | 697 |
-| Idle after Analyse 2 | 37 | 641 | 641 |
+| Idle after Analyse 2 | 93 | 641 | 641 |
 
-- **Peak of the whole run: 697 MB** (server plus engine). The server process alone peaked at **675 MB** by Windows' own record, so the engine adds about 20 MB while it runs (inferred from the difference, not measured on its own).
+- The CSV also holds 36 further rows under the last label with `0` (the server had already been stopped); they are left out of the last row above.
+- **Peak of the whole run: 697 MB** (server plus engine). The server process alone peaked at **675 MB** by Windows' own record (read by hand at the end of the run: the committed CSV has the four columns of the sampler as it was then, and `measure_memory.ps1` now also writes that peak into every line, so this figure is not in the CSV), so the engine adds about 20 MB while it runs (inferred from the difference, not measured on its own).
 - The model stays loaded after the first Analyse (it is cached per process), so memory does not fall back to the idle-page figure; it stays near 640 to 670 MB.
 - Concurrency was **not** measured. By construction the model is shared by every session in the process, and each Analyse starts its own engine, so several people analysing at once should add roughly the engine's ~20 MB each plus their session state; that is an expectation, not a measurement.
 
@@ -34,7 +35,7 @@ Measured 2026-12-31 for ticket #62, to judge the public deploy (#64) on a number
 
 ## Verdict
 
-**Fits with margin on memory.** The peak of 697 MB is about a quarter of the 2.7 GB maximum, leaving roughly 2 GB, and the cold load of the model is the peak, not something that grows. Two honest qualifications:
+**Fits under the published maximum, but not with a margin against the published minimum.** The peak of 697 MB is about a quarter of the 2.7 GB maximum, and the cold load of the model is the peak, not something that grows; but it is slightly above the 690 MB minimum, and the limits are almost three years old. Two honest qualifications:
 
 1. 697 MB is slightly above the *minimum* figure of 690 MB. If the host gives an app only its minimum under load, this would be tight; the documentation describes the 2.7 GB as the maximum an app may use, not a guarantee.
 2. This was measured on Windows with the CUDA build of `torch` on the CPU. A Linux CPU-only `torch` will differ (likely smaller, not measured) and the cloud's accounting of memory may differ from a Windows working set.
