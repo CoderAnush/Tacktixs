@@ -23,7 +23,7 @@ A from-scratch chess engine (Rust, UCI) with **Engine Mode** and **Human Mode**.
 - Strength-affecting search/eval changes are gated by SPRT, not by intuition.
 - Before opening a PR run the same checks CI runs: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. Set `CARGO_TARGET_DIR` first (ADR 0005), and note that CI cannot catch a missing OneDrive-safe setup.
 - Python changes: `scripts/test-python.ps1` runs every suite (CI runs `-Suites board,frontend`). A change to the analysis page's layout, state or widgets also gets a real-browser check first: `docs/agents/browser-check.md`.
-- The long acceptance run (#24): `scripts/acceptance-status.ps1` says whether it is running, dead or finished.
+- The long acceptance run (#24): `scripts/acceptance-status.ps1` says whether each of its three runs is running, dead or finished. A scheduled task (`TacktixsAcceptanceWatchdog`, `scripts/acceptance-watchdog.ps1`, log `humanmode\watchdog.log`) restarts a dead one at most 3 times a day and removes itself when all three are finished.
 
 ## Agent skills
 

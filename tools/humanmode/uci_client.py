@@ -20,6 +20,9 @@ import tboard as tb  # noqa: E402  (the clean-room board; python-chess is not us
 INFO = re.compile(r"^info depth (\d+)(?: multipv (\d+))? score (cp|mate) (-?\d+).* pv (\S+)")
 
 
+MAX_FORCED_LINE = 10   # a chain of lone legal moves this long is not a position anyone evaluates; call it level
+
+
 class Engine:
     def __init__(self, path: str, depth: int = 6, eval_file: str | None = None,
                  hash_mb: int = 16) -> None:
@@ -92,14 +95,17 @@ class Engine:
         move, cp = next(iter(by_depth[max(by_depth)].items()))
         return move, cp
 
-    def _score_forced_move(self, board) -> int:
-        """The engine plays a lone legal move without searching, so score the position after it."""
+    def _score_forced_move(self, board, followed: int = 0) -> int:
+        """The engine plays a lone legal move without searching, so score the position after it. When the reply is
+        forced too the engine prints no score for it either, so follow the line one more move."""
         board = board.copy()
         board.push(board.legal_moves()[0])
         if board.is_checkmate():
             return MATE_CP
         if board.is_game_over():
             return 0
+        if len(board.legal_moves()) == 1:
+            return 0 if followed >= MAX_FORCED_LINE else -self._score_forced_move(board, followed + 1)
         by_depth = self._search(board.fen(), 1, max(1, self.depth - 1))
         replies = by_depth[max(by_depth)]
         return -next(iter(replies.values()))

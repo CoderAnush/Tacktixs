@@ -154,4 +154,20 @@ pilot took (`--seed 1`, the pilot seed), never from its scores.
 
 ## Deviations
 
-None so far. (To be filled in by the report for ticket #24.)
+1. **A harness bug fix, found by a test (2027-01-01).** The primary run stopped at 5,236 of 24,000 pairs with
+   `ValueError: max() iterable argument is empty` in `uci_client._score_forced_move` (issue #90). A lone legal move is
+   played without a search, so the engine prints no score for it; the code then scored the position after that move by
+   searching it, and when that position also had a lone legal reply there was nothing to read. The run's log holds two
+   tracebacks of this error, so the earlier unexplained stops of the run were very probably the same crash (the log is
+   UTF-16 and had not been searched for a traceback).
+   - **The change:** when the reply is forced too, the function follows the line one more move (capped at 10 moves, then
+     level). Commit `d3906f2` in the run's worktree (the merge commit `0aae993` plus only this change), and the same
+     change on `main`, with `tools/humanmode/test_uci_client.py`, which fails with the production error before the
+     change and passes after it. The Human Mode suites, including the recorded-answers baseline, pass unchanged.
+   - **Effect on results:** none on any pair already played. The changed code runs only where the old code raised, and a pair
+     that finished never raised. The pair that crashed is replayed from the same position and seed, as the stopping rule
+     requires. The run resumed at 21:58 IST from its 5,236 completed pairs.
+   - **Scheduling, not design:** the launcher wrote its exit marker on the crash, so the two sensitivity runs (advice taken
+     0.25 and 0.75) started at 21:04 while the primary was down instead of after it finished. Search is depth-limited, not
+     time-limited, so running them together changes when results arrive, not what they are. They started on the
+     unpatched code; if either stops on the same error it is restarted on the patched worktree and resumes.
