@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -82,12 +83,17 @@ class RunTests(unittest.TestCase):
             self.run_it(my=50)
 
     def test_missing_files_say_which_file_and_do_not_start_anything(self) -> None:
-        with self.assertRaisesRegex(human_mode.HumanModeError, "Opponent model"):
-            human_mode.run(START, 1500, 1500, scale="lichess", candidates=3, depth=6,
-                           engine=ENGINE, net=NET, model=Path(r"Z:\no\model.pt"))
-        with self.assertRaisesRegex(human_mode.HumanModeError, "engine"):
-            human_mode.run(START, 1500, 1500, scale="lichess", candidates=3, depth=6,
-                           engine=Path(r"Z:\no\tacktixs.exe"), net=NET, model=MODEL)
+        with tempfile.TemporaryDirectory() as folder:   # stand-in files that exist, so only the missing one is named
+            present = {name: Path(folder) / name for name in ("tacktixs.exe", "net1.nnue", "model.pt")}
+            for path in present.values():
+                path.write_bytes(b"")
+            absent = Path(folder) / "absent"
+            with self.assertRaisesRegex(human_mode.HumanModeError, "Opponent model"):
+                human_mode.run(START, 1500, 1500, scale="lichess", candidates=3, depth=6,
+                               engine=present["tacktixs.exe"], net=present["net1.nnue"], model=absent / "model.pt")
+            with self.assertRaisesRegex(human_mode.HumanModeError, "engine"):
+                human_mode.run(START, 1500, 1500, scale="lichess", candidates=3, depth=6,
+                               engine=absent / "tacktixs.exe", net=present["net1.nnue"], model=present["model.pt"])
 
 
 @unittest.skipUnless(ENGINE.is_file() and NET.is_file() and MODEL.is_file(), "needs the real engine, network and model")
