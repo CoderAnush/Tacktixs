@@ -74,12 +74,19 @@ Human Mode says what to set. Nothing is stored: the page keeps no files and has 
 
 | File | Job |
 |---|---|
-| `app.py` | the page and its state (where the position started and the moves played since); imports Streamlit |
+| `app.py` | the page's layout and the drop handler; each panel below is one module |
+| `game_state.py` | the position: where it started, the moves played since, the opened game to step through, the FEN box |
+| `setup_panel.py` | Set up position: placing pieces, whose move, castling, en passant |
+| `open_panel.py` | open a pasted or uploaded FEN or PGN; copy the position or the game out |
+| `engine_panel.py` | Engine Mode's lines for the position |
+| `human_panel.py` | the sidebar's ratings and Human Mode's ranked candidates |
+| `review_panel.py` | Game review on the page: the button, progress, cancel, the result table |
+| `paths.py` | makes the sibling tool folders (`board`, `humanmode`) importable, once, for every module |
 | `board_component.py`, `board_frontend/index.html` | the draggable board: a Streamlit component in plain JavaScript, no build step |
 | `engine_lines.py` | starts the engine, asks for N lines at a depth over UCI, returns them; stops the engine afterwards |
-| `config.py` | finds the engine and network |
+| `config.py` | finds the engine, network and Opponent model, and says in words what is missing |
 | `game_review.py` | marks each move of one side of a game; a background job with progress and cancel (no Streamlit) |
-| `human_mode.py` | one call to `tools/humanmode`'s ranking with the real engine and model; every failure is one sentence |
+| `human_mode.py` | one call to `tools/humanmode`'s ranking with the real engine and model; every failure is one sentence; `HumanSettings` (ratings, scale, candidates, depth) |
 | `loader.py` | reads a FEN or the main line of a PGN, and writes a PGN (no Streamlit) |
 | `view.py` | score and line text (no Streamlit) |
 

@@ -12,12 +12,30 @@ For analysis and study only; not for assistance in live rated games.
 from __future__ import annotations
 
 import json
-import sys
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 
-HUMANMODE = Path(__file__).resolve().parents[1] / "humanmode"
-sys.path.insert(0, str(HUMANMODE))
+import paths
+
+paths.use("humanmode")
 import recommend as rec  # noqa: E402
+
+Scale = Literal["lichess", "chesscom"]   # which site's ratings the two numbers are; Chess.com is converted to Lichess
+
+
+@dataclass(frozen=True)
+class HumanSettings:
+    """What Human Mode and Game review are asked at: the two ratings, their scale, how many candidates, how deep."""
+    my_rating: int
+    opponent_rating: int
+    scale: Scale
+    candidates: int
+    depth: int
+
+    def for_review(self, at_least: int) -> "HumanSettings":
+        """Game review compares at least this many candidates: with one, the Practical move would always be the best."""
+        return replace(self, candidates=max(self.candidates, at_least))
 
 _PREDICTORS: dict = {}
 
@@ -63,25 +81,33 @@ def _check_files(engine, net, model) -> None:
                                  "cannot run. Engine Mode is not affected.")
 
 
-def run(fen, my_rating, opponent_rating, *, scale: str = "lichess", candidates: int = 3, depth: int = 6,
-        engine=None, net=None, model=None, assessor=None):
-    """Rank the candidates; `assessor` is the test seam (a stand-in for the engine and the models)."""
+def _guarded(what: str, work, *, assessor, engine, net, model, depth, passed_through=()):
+    """Run `work(assessor)` with the real engine and models unless a stand-in `assessor` is given. The engine is closed
+    afterwards, and anything that goes wrong becomes one `HumanModeError` (except what `passed_through` names)."""
     owned = assessor is None
     try:
         if owned:
             _check_files(engine, net, model)
             assessor = _Real(Path(engine), Path(net), Path(model), depth)
-        return rec.recommend(fen, my_rating, opponent_rating, assessor=assessor, scale=scale, candidates=candidates)
-    except HumanModeError:
+        return work(assessor)
+    except (HumanModeError, *passed_through):
         raise
     except ValueError as error:   # an impossible or finished position, a rating out of range
         raise HumanModeError(str(error)) from None
     except Exception as error:    # the engine died, the model file is unreadable, the GPU/CPU ran out of memory
-        raise HumanModeError(f"Human Mode failed: {type(error).__name__}: {error}") from error
+        raise HumanModeError(f"{what} failed: {type(error).__name__}: {error}") from error
     finally:
         close = getattr(assessor, "close", None)
         if close is not None:
             close()
+
+
+def run(fen, my_rating, opponent_rating, *, scale: str = "lichess", candidates: int = 3, depth: int = 6,
+        engine=None, net=None, model=None, assessor=None):
+    """Rank the candidates; `assessor` is the test seam (a stand-in for the engine and the models)."""
+    return _guarded("Human Mode", lambda a: rec.recommend(fen, my_rating, opponent_rating, assessor=a, scale=scale,
+                                                          candidates=candidates),
+                    assessor=assessor, engine=engine, net=net, model=model, depth=depth)
 
 
 def run_review(root, moves, white, my_rating, opponent_rating, *, scale: str = "lichess", candidates: int = 3,
@@ -89,21 +115,8 @@ def run_review(root, moves, white, my_rating, opponent_rating, *, scale: str = "
                cancel=lambda: False, progress=lambda done, total: None):
     """Review one side's moves of a game (see game_review.py) with one engine for the whole job, closed at the end."""
     import game_review
-    owned = assessor is None
-    try:
-        if owned:
-            _check_files(engine, net, model)
-            assessor = _Real(Path(engine), Path(net), Path(model), depth)
-        return game_review.review_game(root, moves, white, my_rating, opponent_rating, assessor=assessor, scale=scale,
-                                       candidates=candidates, cancel=cancel, progress=progress)
-    except (HumanModeError, game_review.Cancelled):
-        raise
-    except ValueError as error:
-        raise HumanModeError(str(error)) from None
-    except Exception as error:  # noqa: BLE001
-        raise HumanModeError(f"Game review failed: {type(error).__name__}: {error}") from error
-    finally:
-        close = getattr(assessor, "close", None)
-        if close is not None:
-            close()
-
+    return _guarded("Game review", lambda a: game_review.review_game(root, moves, white, my_rating, opponent_rating,
+                                                                     assessor=a, scale=scale, candidates=candidates,
+                                                                     cancel=cancel, progress=progress),
+                    assessor=assessor, engine=engine, net=net, model=model, depth=depth,
+                    passed_through=(game_review.Cancelled,))

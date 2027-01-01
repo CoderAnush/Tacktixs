@@ -79,3 +79,9 @@ def load_config(env=None) -> Config:
             model_problem = (f"The Opponent model was not found. Set {MODEL_VARIABLE} to the path of the model file, "
                              "or put opponent-model.pt next to the package.")
     return Config(engine, net, tuple(problems), model, model_problem)
+
+
+def human_files(env=None) -> tuple[Config, list[str]]:
+    """(settings, what is missing) for the engine, network and Opponent model that Human Mode and Game review need."""
+    settings = load_config(env)
+    return settings, list(settings.problems) + ([settings.model_problem] if settings.model_problem else [])

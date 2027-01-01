@@ -11,12 +11,13 @@ and only text: a link to a game site is refused, not followed.
 from __future__ import annotations
 
 import re
-import sys
 from dataclasses import dataclass, field
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board"))
+import paths
+
+paths.use("board")
 import tboard as tb  # noqa: E402
+import view  # noqa: E402
 
 MAX_CHARS = 2_000_000
 LINK = re.compile(r"(https?://|www\.)|\b(lichess\.org|chess\.com|chess24\.com|chesstempo\.com)\b", re.I)
@@ -156,22 +157,7 @@ def _read_pgn(text: str) -> Loaded:
 
 def to_pgn(root: str, moves: list[str] | tuple[str, ...]) -> str:
     """The game as a PGN: standard headers, a [FEN] tag when it does not start from the usual position, the main line."""
-    board = tb.Board(root)
-    start = board.copy()
-    pieces: list[str] = []
-    number = int(start.fen().split()[-1])
-    for index, uci in enumerate(moves):
-        move = tb.Move.from_uci(uci)
-        label = board.san(move)
-        if board.turn:
-            pieces.append(f"{number}. {label}")
-        elif index == 0:
-            pieces.append(f"{number}... {label}")
-        else:
-            pieces.append(label)
-        board.push(move)
-        if board.turn:
-            number += 1
+    pieces, board = view.numbered_san(tb.Board(root), moves, stop_at_illegal=False)
     outcome = board.outcome()
     result = outcome.result() if outcome is not None else "*"
     headers = [("Event", "Analysis"), ("Site", "?"), ("Date", "????.??.??"), ("Round", "?"), ("White", "?"),
