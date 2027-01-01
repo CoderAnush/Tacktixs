@@ -91,8 +91,9 @@ Copy-Item tools\board\tboard.py "$stage\board"
 foreach ($f in "calibration.json", "blunder-map.json") { Copy-Item "tools\humanmode\artifacts\$f" "$stage\humanmode\artifacts" }
 # The Analysis board: the page, its runner for Human Mode, the board component (plain JavaScript, nothing to build) and the
 # small pure modules. Tests are not shipped. It finds tacktixs.exe, net1.nnue and opponent-model.pt in the package folder.
-foreach ($f in "app.py", "board_component.py", "config.py", "engine_lines.py", "game_review.py", "human_mode.py", "loader.py", "view.py",
-               "requirements.txt", "README.md") { Copy-Item "tools\frontend\$f" "$stage\frontend" }
+# Every module of the page is copied (a new one cannot be forgotten); only the tests stay behind.
+$pageModules = Get-ChildItem tools\frontend -Filter *.py | Where-Object { $_.Name -notlike "test_*" } | ForEach-Object { $_.Name }
+foreach ($f in $pageModules + @("requirements.txt", "README.md")) { Copy-Item "tools\frontend\$f" "$stage\frontend" }
 Copy-Item tools\frontend\board_frontend\index.html "$stage\frontend\board_frontend"
 $gpl = Get-ChildItem $stage -Recurse -Filter *.py | Select-String -Pattern '^\s*(import|from)\s+chess\b'
 if ($gpl) { Write-Error ("the package would import python-chess (GPL-3.0): " + (($gpl | ForEach-Object { $_.Path }) -join ", ")); exit 1 }

@@ -18,16 +18,13 @@ No Streamlit in here. For analysis and study only; not for assistance in live ra
 """
 from __future__ import annotations
 
-import sys
 import threading
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
 
-HERE = Path(__file__).resolve().parent
-for folder in (HERE.parents[0] / "humanmode", HERE.parents[0] / "board"):
-    if str(folder) not in sys.path:
-        sys.path.insert(0, str(folder))
+import paths
+
+paths.use("humanmode", "board")
 import practical as pr  # noqa: E402
 import ratings  # noqa: E402
 import tboard as tb  # noqa: E402

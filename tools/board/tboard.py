@@ -194,8 +194,8 @@ class Board:
         self._keys: list[tuple] = [self._repetition_key()]
 
     @classmethod
-    def _unchecked(cls, fen: str) -> "Board":
-        """A board for a position that may not be a possible one (e.g. no king), only to ask it what is wrong."""
+    def lenient(cls, fen: str) -> "Board":
+        """Read a position that may be impossible (no king, two kings); `problems()` then says what is wrong."""
         board = cls.__new__(cls)
         (board.squares, board.turn, board.castling, board.ep_square,
          board.halfmove_clock, board.fullmove_number, board._dropped_castling) = _parse_fen(fen, require_kings=False)
@@ -204,11 +204,6 @@ class Board:
         return board
 
     # ---- reading the position ------------------------------------------------------------
-    @classmethod
-    def lenient(cls, fen: str) -> "Board":
-        """Read a position that may be impossible (no king, two kings); `problems()` then says what is wrong."""
-        return cls._unchecked(fen)
-
     def piece_at(self, square: int) -> Piece | None:
         code = self.squares[square]
         return Piece(_TYPE[code], code <= 6) if code else None
@@ -401,6 +396,29 @@ class Board:
 
     def is_legal(self, move: Move) -> bool:
         return move in self.legal_moves()
+
+    def perft(self, depth: int) -> int:
+        """Number of move sequences of exactly `depth` plies from this position."""
+        if depth == 0:
+            return 1
+        moves = self.legal_moves()
+        if depth == 1:
+            return len(moves)
+        total = 0
+        for move in moves:
+            self._apply(move)
+            total += self.perft(depth - 1)
+            self._unapply()
+        return total
+
+    def divide(self, depth: int) -> dict[str, int]:
+        """Perft split by first move, keyed by the move in UCI."""
+        counts = {}
+        for move in self.legal_moves():
+            self._apply(move)
+            counts[move.uci()] = self.perft(depth - 1)
+            self._unapply()
+        return counts
 
     def push(self, move: Move) -> None:
         if move not in self.legal_moves():
@@ -712,32 +730,17 @@ class Board:
 
 def perft(board: Board, depth: int) -> int:
     """Number of move sequences of exactly `depth` plies from this position."""
-    if depth == 0:
-        return 1
-    moves = board.legal_moves()
-    if depth == 1:
-        return len(moves)
-    total = 0
-    for move in moves:
-        board._apply(move)
-        total += perft(board, depth - 1)
-        board._unapply()
-    return total
+    return board.perft(depth)
 
 
 def divide(board: Board, depth: int) -> dict[str, int]:
     """Perft split by first move, keyed by the move in UCI."""
-    counts = {}
-    for move in board.legal_moves():
-        board._apply(move)
-        counts[move.uci()] = perft(board, depth - 1)
-        board._unapply()
-    return counts
+    return board.divide(depth)
 
 
 def fen_problems(text: str) -> list[str]:
     """Everything wrong with `text` as a position, in plain words; an empty list means it is a possible position."""
     try:
-        return Board._unchecked(text).problems()
+        return Board.lenient(text).problems()
     except InvalidFen as error:
         return [f"This is not a readable FEN: {error}."]

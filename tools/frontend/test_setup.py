@@ -298,18 +298,17 @@ class CopyTests(unittest.TestCase):
 
 UPLOAD_SCRIPT = """
 import sys
-from pathlib import Path
-src = Path(r"{app}").read_text(encoding="utf-8").rsplit("main()", 1)[0]   # the page's functions, without drawing the page
 sys.path.insert(0, r"{here}")
-exec(compile(src, "app.py", "exec"))
 import streamlit as st
+import game_state
+import open_panel
 
 class Upload:
     def __init__(self, data): self.data = data
     def getvalue(self): return self.data
 
-_init_state()
-_open_upload(Upload(st.session_state["upload_bytes"]))
+game_state.init_state()
+open_panel.open_upload(Upload(st.session_state["upload_bytes"]))
 st.write(st.session_state["open_message"])
 st.write(st.session_state["root"] + " | " + " ".join(st.session_state["played"]))
 """
@@ -317,7 +316,7 @@ st.write(st.session_state["root"] + " | " + " ".join(st.session_state["played"])
 
 class UploadTests(unittest.TestCase):
     def run_upload(self, data: bytes):
-        script = UPLOAD_SCRIPT.format(app=APP, here=str(Path(APP).parent))
+        script = UPLOAD_SCRIPT.format(here=str(Path(APP).parent))
         at = AppTest.from_string(script, default_timeout=30)
         at.session_state["upload_bytes"] = data
         at.run()

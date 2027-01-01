@@ -296,7 +296,8 @@ class FailureTests(unittest.TestCase):
 
 class NothingLeavesTests(unittest.TestCase):
     def test_review_stores_and_sends_nothing(self) -> None:
-        for name in ("game_review.py", "app.py"):
+        for name in ("game_review.py", "app.py", "game_state.py", "setup_panel.py", "open_panel.py", "engine_panel.py",
+                     "human_panel.py", "review_panel.py"):   # the page, in the modules it is split into
             source = (HERE / name).read_text(encoding="utf-8")
             for word in ("urllib", "requests", "socket", "sqlite3", "pickle", "http.client", "smtplib", ".write_text(",
                          ".write_bytes(", "open(\"", "open(r\""):
