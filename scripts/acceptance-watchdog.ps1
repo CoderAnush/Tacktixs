@@ -4,6 +4,9 @@
     task once all three runs are finished. Meant to run every 15 minutes as the task "TacktixsAcceptanceWatchdog".
 
 .DESCRIPTION
+    The two advice runs start only after the primary has finished, as the pre-registration orders them: three runs at once
+    (12 workers, each with PyTorch and two models) do not fit this machine's memory, and all three died together at 22:19 on
+    2027-01-01, when Windows' Resource Exhaustion Detector fired. Each check appends the commit charge to watchdog-memory.csv.
     A run is FINISHED when <out>\summary.json exists, ALIVE when a run_match process (or its launcher) names its folder, and
     otherwise DEAD. Starting a dead run again is safe (it resumes with the same seeds), but the restart costs about 100
     minutes of position sampling, so a run that keeps dying is left alone after 3 restarts and the reason is logged.
@@ -17,13 +20,20 @@ $launcher = Join-Path $PSScriptRoot "acceptance-run.ps1"
 $logFile = "$hm\watchdog.log"
 $stateFile = "$hm\watchdog-state.json"
 function Write-Log([string]$text) { "$(Get-Date -Format s)  $text" | Add-Content $logFile }
+$os = Get-CimInstance Win32_OperatingSystem
+$commit = [math]::Round(100 * ($os.TotalVirtualMemorySize - $os.FreeVirtualMemory) / $os.TotalVirtualMemorySize)
+$freeGb = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
+$pythons = @(Get-Process python -ErrorAction SilentlyContinue).Count
+if (-not $DryRun) { "$(Get-Date -Format s),$commit,$freeGb,$pythons" | Add-Content "$hm\watchdog-memory.csv" }   # time, commit %, free physical GB, python processes
 
 $state = @{}
 if (Test-Path $stateFile) { (Get-Content $stateFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $state[$_.Name] = @($_.Value) } }
 $processes = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "run_match|acceptance-run" })
 $finished = 0
+$primaryDone = Test-Path "$hm\acceptance\primary\summary.json"
 foreach ($name in $runs) {
     if (Test-Path "$hm\acceptance\$name\summary.json") { $finished++; continue }
+    if ($name -ne "primary" -and -not $primaryDone) { continue }   # one run at a time
     $folder = [regex]::Escape("acceptance\$name")
     $alive = $processes | Where-Object { $_.CommandLine -match $folder -or $_.CommandLine -match "acceptance-run.*-Name $([regex]::Escape($name))(\s|$)" }
     if ($alive) { continue }
@@ -33,7 +43,7 @@ foreach ($name in $runs) {
         Write-Log "$name is dead ($exit) and was restarted $($recent.Count) times in 24 h: leaving it for a person to look at the log"
         continue
     }
-    Write-Log "$name is dead ($exit): restarting (restart $($recent.Count + 1) of $maxRestarts in 24 h)$(if ($DryRun) { ' [dry run]' })"
+    Write-Log "$name is dead ($exit): restarting (restart $($recent.Count + 1) of $maxRestarts in 24 h; commit charge $commit %, $freeGb GB free)$(if ($DryRun) { ' [dry run]' })"
     if ($DryRun) { continue }
     $line = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -Name $name"
     $made = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $line }
