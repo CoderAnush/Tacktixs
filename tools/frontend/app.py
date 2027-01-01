@@ -126,12 +126,12 @@ def main() -> None:
             else:
                 st.info("Enter a position as a FEN to see it and the engine's lines.")
             return
-        if outcome is not None:
+        if outcome is not None:   # no lines to show, but a finished game is the one most worth reviewing
             st.success(f"The game is over: {outcome.termination.replace('_', ' ')} ({outcome.result()}). "
                        "There are no lines to show.")
-            return
-        engine_panel.show_lines(board, depth, count)
-    if board is not None and outcome is None:
+        else:
+            engine_panel.show_lines(board, depth, count)
+    if outcome is None:
         with human:
             human_panel.show_human(board, settings)
     review_panel.show(settings)
