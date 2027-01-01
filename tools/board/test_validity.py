@@ -9,7 +9,7 @@ import random
 import unittest
 
 import tboard as tb
-from test_tboard import PERFT_CASES, START_FEN
+from test_tboard import PERFT_CASES
 
 try:
     import chess
