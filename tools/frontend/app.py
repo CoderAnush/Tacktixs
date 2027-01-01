@@ -381,13 +381,14 @@ def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, 
         st.button("Cancel review", key="review_cancel", on_click=job.cancel)
         st.fragment(run_every=1)(_review_progress)(job)
         return
-    if not _is_this_game(review):
-        st.caption("The review below is of another game; press Review game to review this one.")
-        return
     message = review.get("message")
     if message:
         (st.error if message[0] == "error" else st.info)(message[1])
     result = review.get("result")
+    if not _is_this_game(review):
+        if result is not None:
+            st.caption("The review below is of another game; press Review game to review this one.")
+        return
     if result is None:
         return
     st.markdown(result.summary())

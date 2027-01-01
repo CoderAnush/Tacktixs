@@ -198,6 +198,9 @@ class ProgressAndCancelTests(unittest.TestCase):
         next(b for b in page.at.button if b.label == "Cancel review").click().run()
         page.finish()
         self.assertFalse(next(b for b in page.at.button if b.label == "Review game").disabled)
+        texts = [i.value for i in [*page.at.info, *page.at.caption]]
+        self.assertTrue(any("cancelled" in t.lower() for t in texts))             # the page still says what happened
+        self.assertFalse(any("review below" in t for t in texts))                  # and does not point at a result that is not there
 
 
 class CandidatesTests(unittest.TestCase):
