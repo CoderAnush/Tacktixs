@@ -184,6 +184,25 @@ class LeavingTheGameTests(unittest.TestCase):
         self.assertEqual((page.slider.max, page.slider.value), (2, 2))
 
 
+class FinishedGameTests(unittest.TestCase):
+    """The game people most want to review is one that has ended."""
+
+    MATE = "1. f3 e5 2. g4 Qh4#"
+
+    def test_a_finished_game_can_still_be_stepped_and_reviewed(self) -> None:
+        page = Page(game=self.MATE)
+        self.assertTrue(any("game is over" in s.value for s in page.at.success))
+        button = next(b for b in page.at.button if b.label == "Review game")
+        self.assertFalse(button.disabled)
+        self.assertEqual(page.slider.max, 4)
+        page.click("Review game")
+        job = page.at.session_state["review"].get("job")
+        if job is not None:
+            job.join(5)
+        page.at.run()
+        self.assertEqual(page.review.calls, [("f2f3", "e7e5", "g2g4", "d8h4")])
+
+
 class ReviewUsesTheWholeGameTests(unittest.TestCase):
     def test_reviewing_from_a_stepped_back_position_reviews_the_whole_opened_game(self) -> None:
         page = Page()
