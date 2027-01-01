@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import re
 import sys
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -28,6 +29,7 @@ import tboard as tb  # noqa: E402
 import view  # noqa: E402
 
 REVIEW_MIN_CANDIDATES = 3   # Game review always compares at least this many candidates, whatever "Lines to show" says
+ECHO_SECONDS = 2.0          # text the page has just replaced in the FEN box, sent back within this long, is an echo, not typing
 STUDY_NOTE = ("For study and analysis only. Tacktixs must not be used for help during a live rated game, "
               "on any site, by anyone.")
 
@@ -53,8 +55,35 @@ def _init_state() -> None:
         st.session_state.setdefault(key, value)
     st.session_state.setdefault("root", tb.STARTING_FEN)
     st.session_state.setdefault("played", [])
+    st.session_state.setdefault("line", None)        # the whole opened game (UCI), while the board's moves are part of it
+    st.session_state.setdefault("line_note", None)
     st.session_state.setdefault("last_event", None)
     st.session_state.setdefault("fen", st.session_state["root"])
+
+
+def _start_game(root: str, played: list[str], line: list[str] | None = None) -> None:
+    """Begin from `root` with `played` on the board. `line` is the whole opened game to step through, if there is one."""
+    state = st.session_state
+    state["root"], state["played"], state["line"], state["line_note"] = root, played, line, None
+
+
+def _leave_line_if_departed() -> None:
+    """Playing a move that is not the game's own move ends the opened game: its remaining moves are no longer kept."""
+    state = st.session_state
+    line = state["line"]
+    if line is not None and line[:len(state["played"])] != state["played"]:
+        state["line"] = None
+        state["line_note"] = "You played a different move, so the rest of the opened game is no longer kept."
+
+
+def _step() -> None:
+    """Show the opened game as it stood after the chosen half-move; the rest of the game stays."""
+    state = st.session_state
+    if state["line"] is None:
+        return
+    state["played"] = state["line"][:state["step_ply"]]
+    board, _ = _position()
+    _show_in_box(board)
 
 
 def _position():
@@ -71,12 +100,34 @@ def _position():
     return board, []
 
 
+def _now() -> float:
+    return st.session_state.get("clock", time.monotonic)()   # the page's clock seam: tests give it a stand-in
+
+
+def _write_fen(text: str) -> None:
+    """Put a position in the FEN box, remembering what it replaced and when: the page wrote this, not the user."""
+    state = st.session_state
+    now = _now()
+    replaced = state.setdefault("fen_replaced", {})
+    for old in [f for f, t in replaced.items() if now - t > ECHO_SECONDS]:
+        del replaced[old]
+    if state.get("fen") != text:
+        replaced[state.get("fen")] = now
+    state["fen"] = text
+
+
 def _show_in_box(board) -> None:
-    st.session_state["fen"] = board.fen()
+    _write_fen(board.fen())
 
 
 def _on_fen_typed() -> None:
-    st.session_state["root"], st.session_state["played"] = st.session_state["fen"], []
+    """The user typed a FEN. Not if it is a FEN the page wrote moments ago: dragging the slider fast makes the browser
+    send the box's previous text again before it has the new one, and that must not restart the game."""
+    state = st.session_state
+    replaced_at = state.get("fen_replaced", {}).get(state["fen"])
+    if replaced_at is not None and _now() - replaced_at <= ECHO_SECONDS:
+        return
+    _start_game(state["fen"], [])
 
 
 def _take_back() -> None:
@@ -87,8 +138,8 @@ def _take_back() -> None:
 
 
 def _reset() -> None:
-    st.session_state["root"], st.session_state["played"] = tb.STARTING_FEN, []
-    st.session_state["fen"] = tb.STARTING_FEN
+    _start_game(tb.STARTING_FEN, [])
+    _write_fen(tb.STARTING_FEN)
 
 
 def _valid_placement(text) -> bool:
@@ -122,8 +173,8 @@ def _toggle_editing() -> None:
         board, _ = _position()
         _load_into_setup(board.fen() if board is not None else st.session_state["root"])
     else:  # leaving: the position set up becomes the position being analysed
-        st.session_state["root"], st.session_state["played"] = _setup_fen(), []
-        st.session_state["fen"] = st.session_state["root"]
+        _start_game(_setup_fen(), [])
+        _write_fen(st.session_state["root"])
 
 
 def _clear_board() -> None:
@@ -144,7 +195,7 @@ def _open(text: str) -> None:
         st.session_state["open_message"] = ("error", str(error))
         return
     st.session_state["editing"] = False
-    st.session_state["root"], st.session_state["played"] = loaded.root, list(loaded.moves)
+    _start_game(loaded.root, list(loaded.moves), list(loaded.moves) or None)
     board, _ = _position()
     _show_in_box(board)
     what = f"Opened a game of {len(loaded.moves)} moves." if loaded.moves else "Opened the position."
@@ -199,6 +250,7 @@ def _apply_drop(board, event) -> bool:
     if not board.is_legal(move):
         return False
     st.session_state["played"].append(move.uci())
+    _leave_line_if_departed()
     board.push(move)
     _show_in_box(board)
     return True
@@ -234,8 +286,8 @@ def main() -> None:
                     placement=st.session_state["setup_placement"], key="editor")):
                 st.rerun()
             _setup_controls()
-        st.session_state["root"], st.session_state["played"] = _setup_fen(), []
-        st.session_state["fen"] = st.session_state["root"]
+        _start_game(_setup_fen(), [])
+        _write_fen(st.session_state["root"])
     board, problems = _position()
 
     outcome = None
@@ -254,6 +306,12 @@ def main() -> None:
             if played:
                 root = tb.Board(st.session_state["root"].strip())
                 st.caption("Moves: " + view.san_line(root, tuple(played), limit=len(played)))
+            line = st.session_state["line"]
+            if line:
+                st.session_state["step_ply"] = len(played)   # before the slider exists, so a move or take-back moves it
+                st.slider("Step through the game: half-moves shown", 0, len(line), key="step_ply", on_change=_step)
+            if st.session_state["line_note"]:
+                st.caption(st.session_state["line_note"])
     if board is not None:
         outcome = board.outcome()
 
@@ -332,10 +390,11 @@ def _show_human(board, my_rating: int, opponent_rating: int, scale: str, count: 
 
 
 def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, depth: int) -> None:
-    count = max(count, REVIEW_MIN_CANDIDATES)   # with one candidate the Practical move would always be the best move
     """Game review: mark one side's moves of the game on the board as Objective best, Practical move, Blunder or Other."""
+    count = max(count, REVIEW_MIN_CANDIDATES)   # with one candidate the Practical move would always be the best move
     state = st.session_state
-    played, root = state["played"], state["root"].strip()
+    root = state["root"].strip()
+    game = list(state["line"] or state["played"])   # the whole opened game, even if the board is stepped back in it
     st.divider()
     st.subheader("Review game")
     provider, settings, ready = state.get("review_provider"), None, True
@@ -351,25 +410,25 @@ def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, 
                "(about as long as one Analyse per move, comparing at least 3 candidate moves each). It runs in the background; nothing is stored or sent anywhere.")
     side = st.radio("Review the moves of", ["White", "Black"], key="review_side", horizontal=True)
     cache = state.setdefault("review_cache", {})
-    key = (root, tuple(played), side == "White", my_rating, opponent_rating, scale, count, depth,
+    key = (root, tuple(game), side == "White", my_rating, opponent_rating, scale, count, depth,
            None if settings is None else (str(settings.engine), str(settings.net), str(settings.model)))
     _collect_review(cache)   # before the button is drawn, so a finished review frees it at once
     running = state.get("review") is not None and state["review"].get("job") is not None
-    if not played:
+    if not game:
         st.caption("Play or open a game to review it.")
-    if st.button("Review game", key="review_start", disabled=not (ready and played) or running):
+    if st.button("Review game", key="review_start", disabled=not (ready and game) or running):
+        state["line"] = list(game)   # the reviewed game is kept, so it can be stepped through whatever the board shows next
         if key in cache:
-            state["review"] = {"key": key, "root": root, "line": list(played), "result": cache[key]}
+            state["review"] = {"key": key, "root": root, "line": list(game), "result": cache[key]}
         else:
             white = side == "White"
-            line = list(played)
+            line = list(game)
 
             def work(cancel, progress, line=line, white=white):
                 return provider(root, line, white, my_rating, opponent_rating, scale=scale, candidates=count,
                                 depth=depth, cancel=cancel, progress=progress)
 
             state["review"] = {"key": key, "root": root, "line": line, "job": game_review.ReviewJob(work).start()}
-        state["review_ply"] = len(played)
         running = state["review"].get("job") is not None
     review = state.get("review")
     if review is None:
@@ -396,8 +455,6 @@ def _review_panel(my_rating: int, opponent_rating: int, scale: str, count: int, 
                f"a Blunder gives up at least {game_review.BLUNDER_LOSS:.2f} of it against the best move.")
     st.table([{"Move": f"{m.number} {m.san}", "Mark": m.label, "Expected score given up": f"{m.loss:.2f}",
                "Objective best move": m.best_san, "Practical move": m.practical_san} for m in result.marks])
-    line = review["line"]
-    st.slider("Show the position after half-move", 0, len(line), len(line), key="review_ply", on_change=_goto_ply)
 
 
 def _collect_review(cache: dict) -> None:
@@ -430,16 +487,6 @@ def _is_this_game(review) -> bool:
     """The review is of the game on the board: same start, and the board's moves are the start of the reviewed line."""
     state = st.session_state
     return review["root"] == state["root"].strip() and review["line"][:len(state["played"])] == state["played"]
-
-
-def _goto_ply() -> None:
-    """Show the reviewed game as it stood after the chosen half-move; the rest of the game stays in the review."""
-    review = st.session_state.get("review")
-    if review is None or not _is_this_game(review):
-        return
-    st.session_state["played"] = review["line"][:st.session_state["review_ply"]]
-    board, _ = _position()
-    _show_in_box(board)
 
 
 def _setup_controls() -> None:
