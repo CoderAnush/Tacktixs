@@ -1,6 +1,6 @@
 # Tacktixs
 
-A from-scratch chess engine (Rust, UCI) with **Engine Mode** and **Human Mode**. Read `GLOSSARY.md` for vocabulary and `docs/adr/` for decisions before changing anything. Research behind the plan: `docs/research/tacktixs-engine-and-human-model.md`.
+A from-scratch chess engine (Rust, UCI) with **Engine Mode** and **Human Mode**. Read `GLOSSARY.md` for vocabulary and `docs/adr/` for decisions before changing anything. Review standards: `CODING_STANDARDS.md`. Research behind the plan: `docs/research/tacktixs-engine-and-human-model.md`.
 
 ## Hard rules
 
@@ -22,6 +22,8 @@ A from-scratch chess engine (Rust, UCI) with **Engine Mode** and **Human Mode**.
 - Build test-first (`/tdd`) at the two agreed seams: the **UCI process boundary** for the engine, and the **`recommend()` function** for Human Mode. Test external behaviour, not internals.
 - Strength-affecting search/eval changes are gated by SPRT, not by intuition.
 - Before opening a PR run the same checks CI runs: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. Set `CARGO_TARGET_DIR` first (ADR 0005), and note that CI cannot catch a missing OneDrive-safe setup.
+- Python changes: `scripts/test-python.ps1` runs every suite (CI runs `-Suites board,frontend`). A change to the analysis page's layout, state or widgets also gets a real-browser check first: `docs/agents/browser-check.md`.
+- The long acceptance run (#24): `scripts/acceptance-status.ps1` says whether it is running, dead or finished.
 
 ## Agent skills
 

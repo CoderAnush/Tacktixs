@@ -52,6 +52,10 @@ _Avoid_: Edit mode, import (importing from a live game site is not offered)
 Marking each move one side played in a finished game, at a given rating, as the **Objective best move**, the **Practical move**, both, a **Blunder** (it gives up at least a fifth of a point of expected score against the best move, whatever the rating), or neither ("Other"). The rating decides which move is the **Practical move**; it does not move the Blunder line. The marks are estimates from the engine and the **Opponent model**, not verdicts.
 _Avoid_: Accuracy score, brilliancy, "best move" on its own
 
+**Opened game**:
+A game loaded from a FEN or PGN, or reviewed, whose whole move list the page keeps while the board is stepped back and forward through it. Playing a different move, Reset or opening another position ends it; the page says so.
+_Avoid_: Replay, history
+
 **Play moves**:
 Moving pieces on the **Analysis board** by legal moves only, from the current position, with take-back and reset.
 _Avoid_: Play mode (the user is not playing a game against Tacktixs)

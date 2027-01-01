@@ -9,7 +9,7 @@ import random
 import unittest
 
 import tboard as tb
-from test_tboard import PerftTests, START_FEN
+from test_tboard import PERFT_CASES, START_FEN
 
 try:
     import chess
@@ -23,7 +23,7 @@ def reasons(fen: str) -> str:
 
 class ReasonTests(unittest.TestCase):
     def test_real_positions_have_no_problems(self) -> None:
-        for _, fen, _ in PerftTests.CASES:
+        for _, fen, _ in PERFT_CASES:
             self.assertEqual(tb.fen_problems(fen), [], fen)
         self.assertTrue(tb.Board().is_valid())
 
@@ -65,7 +65,7 @@ class DifferentialValidityTests(unittest.TestCase):
 
     @staticmethod
     def scrambled(rng: random.Random):
-        _, fen, _ = rng.choice(PerftTests.CASES)
+        _, fen, _ = rng.choice(PERFT_CASES)
         board = chess.Board(fen)
         for _ in range(rng.randint(0, 40)):
             moves = list(board.legal_moves)
